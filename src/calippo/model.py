@@ -647,7 +647,30 @@ class MZIOp:
 
 class Clements(Mesh):
     """
-    A photonic processor built according to the Clements scheme.
+    A photonic processor built according to the Clements rectangular mesh scheme
+    (Clements et al., Optica 3.12, 2016: 1460-1465).
+
+    Supports batched propagation and unitary decomposition with optional
+    non-linear thermal phase shifters and unbalanced beam splitters.
+
+    Parameters
+    ----------
+    n_modes : int
+        Number of optical modes (must be even).
+    calibration_file : str, optional
+        Path to a pickle/torch file containing hardware calibration data.
+        If None, a random calibration is generated.
+    non_linear : bool, optional
+        If True, models a quadratic-plus-quartic current-to-phase response.
+        Default is False.
+    unbalanced_beam_splitters : bool, optional
+        If True, allows individual MZI beam-splitter angles ``sigma`` to differ
+        from ``pi / 4`` and be learned during training. Default is False.
+    device : str or torch.device, optional
+        Compute device on which parameters and buffers are stored.
+    dtype : str or torch.dtype, optional
+        Real floating-point precision (``torch.float32`` or ``torch.float64``).
+        Default is ``torch.float64``.
     """
 
     def __init__(
@@ -675,84 +698,59 @@ class Clements(Mesh):
 
         Returns
         -------
-        tuple of np.ndarray
-            A tuple containing (static_phases_mask, xtalk_mask).
+        tuple[torch.Tensor, torch.Tensor]
+            A tuple containing ``(static_phases_mask, xtalk_mask)`` as boolean tensors.
         """
+        N, P = self.n_modes, self.n_phases
+        half_idx = P // 2
 
-        # Generate static_phases_mask
-        static_phases_mask = torch.ones(self.n_phases, dtype=torch.bool)
-        half_idx = self.n_phases // 2
-        static_phases_mask[half_idx : half_idx + self.n_modes - 1] = False
+        static_phases_mask = torch.ones(P, dtype=torch.bool)
+        static_phases_mask[half_idx : half_idx + N - 1] = False
 
-        # Initialize xtalk_mask
-        xtalk_mask = torch.zeros((self.n_phases, self.n_phases), dtype=torch.bool)
+        cols = torch.cat([torch.full((N // 2 - col % 2,), col, dtype=torch.long) for col in range(N)])
+        modes = torch.cat([torch.arange(col % 2, N - 1, 2, dtype=torch.long) for col in range(N)])
 
-        # Calculate main blocks for the first M rows (Thetas)
-        mzi = self.n_modes * (self.n_modes - 1) // 2
-        B_sizes = torch.tensor([self.n_modes // 2, self.n_modes // 2 - 1] * (self.n_modes // 2))
+        layer = torch.cat([2 * cols + 1, 2 * cols])
+        mode = torch.cat([modes, modes])
+        is_internal = torch.cat([
+            torch.ones(half_idx, dtype=torch.bool),
+            torch.zeros(half_idx, dtype=torch.bool),
+        ])
 
-        # Fill upper diagonal blocks
-        start = 0
-        for i in range(self.n_modes):
-            end = start + B_sizes[i]
-            xtalk_mask[start:end, start:end] = True
-            start = end
+        victim_layer, aggressor_layer = layer[:, None], layer[None, :]
+        reach = (layer - 2 * (N - 1 - mode)).clamp(min=2)[:, None]
 
-        B_starts = torch.cat([torch.tensor([0]), torch.cumsum(B_sizes[:-1], dim=0)])
-        G_sizes = B_sizes[: self.n_modes - 2]
-        if len(G_sizes) > 0:
-            G_starts = torch.cat([torch.tensor([0]), torch.cumsum(G_sizes[:-1], dim=0)])
-        else:
-            G_starts = torch.tensor([])
-
-        row_idx = mzi + self.n_modes - 1
-
-        # Calculate dependencies for the lower rows (Phis)
-        for E in range(1, self.n_modes - 1):
-            for S in range(1, E + 1, 2):
-                count = (self.n_modes // 2 - E // 2) if S == 1 else 1
-
-                bl_col_start = B_starts[S].item()
-                bl_col_end = B_starts[E].item() + B_sizes[E].item()
-
-                g_start_idx = max(0, S - 2)
-                g_end_idx = E - 1
-                br_col_start = mzi + self.n_modes - 1 + G_starts[g_start_idx].item()
-                br_col_end = mzi + self.n_modes - 1 + G_starts[g_end_idx].item() + G_sizes[g_end_idx].item()
-
-                for _ in range(count):
-                    xtalk_mask[row_idx, bl_col_start:bl_col_end] = True
-                    xtalk_mask[row_idx, br_col_start:br_col_end] = True
-                    row_idx += 1
+        internal_victim = is_internal[:, None] & is_internal[None, :] & (victim_layer == aggressor_layer)
+        external_victim = (~is_internal[:, None]) & (reach <= aggressor_layer) & (aggressor_layer <= victim_layer)
+        xtalk_mask = (internal_victim | external_victim) & static_phases_mask[:, None] & static_phases_mask[None, :]
 
         return static_phases_mask, xtalk_mask
 
     def _bs_tensor(self, sigma: torch.Tensor) -> torch.Tensor:
         """
-        Generate the non-balanced BS matrix modelled with angle σ.
+        Generate the non-balanced beam-splitter matrices modelled with angle ``sigma``.
 
         BS(σ) = [[cos(σ), i*sin(σ)],
                  [i*sin(σ), cos(σ)]]
 
         Parameters
         ----------
-        sigma : float
-            BS angular parameter.
+        sigma : torch.Tensor
+            BS angular parameters of shape ``(n_phases // 2,)``.
 
         Returns
         -------
         torch.Tensor
-            2x2 BS complex matrix (15, 2, 2)
+            2x2 BS complex matrices of shape ``(n_phases // 2, 2, 2)``.
         """
-
         c = torch.cos(sigma)
         s = torch.sin(sigma)
-
-        BS = torch.stack([torch.stack([c, 1j * s], dim=-1), torch.stack([1j * s, c], dim=-1)], dim=-2).to(
+        zeros = torch.zeros_like(c)
+        diag = torch.complex(c, zeros)
+        off = torch.complex(zeros, s)
+        return torch.stack([torch.stack([diag, off], dim=-1), torch.stack([off, diag], dim=-1)], dim=-2).to(
             self.cdtype
         )
-
-        return BS
 
     @property
     def n_mixing_layers(self) -> int:
@@ -760,9 +758,9 @@ class Clements(Mesh):
 
     def _generate_phase_map(self) -> torch.Tensor:
         """
-        Constant matrix R (n_phases x n_phases) implementing the external-phase remapping of the Clements mesh
-        (the in-place column additions that used to run on every call of ``U_from_phases``):
-        ``phases_eff = phases @ R.T``. The sequential column updates are replayed once, here, as row operations on R.
+        Constant matrix ``R`` of shape ``(n_phases, n_phases)`` implementing the
+        external-phase remapping of the Clements mesh:
+        ``phases_eff = phases @ R.T``.
         """
         P, N = self.n_phases, self.n_modes
         R = torch.eye(P, dtype=self.dtype)
@@ -777,42 +775,33 @@ class Clements(Mesh):
 
     def _build_mixing_structure(self) -> None:
         """
-        Precompute, once, the constant index structures that turn the per-call Python loops of the original
-        implementation into a handful of tensor ops:
+        Precompute constant lookup buffers used by ``_compute_mixing_layer`` and ``_propagate``:
 
-        - ``_mix_const`` / ``_mix_index``: the N mixing layers (flattened) with their constant entries, and the flat
-          positions where the cos/sin of every beam splitter has to be written (see ``_compute_mixing_layer``).
-        - ``_phase_pos``: for each of the n_phases phases, its flat position (layer * N + mode) in the per-layer
-          diagonal phase screens (see ``_propagate``).
+        - ``_mix_const`` / ``_mix_index``: flattened representation of the ``N`` unique
+          mixing-layer patterns and scatter indices for the beam-splitter entries.
+        - ``_phase_pos``: flat ``(layer * N + mode)`` position of each phase in the
+          stacked per-layer phase screens.
         """
         N, P = self.n_modes, self.n_phases
-        J = P // 2  # number of MZIs / beam-splitter angles
+        half_N = N // 2
         n_layers = self.n_mixing_layers
 
-        # ---- beam-splitter -> (pattern, row) placement, same ordering as the original block_diag construction
-        cycle = [N // 2, N // 2 - 1]
-        pat_l, row_l = [], []
-        idx, p = 0, 0
-        while idx < J:
-            end = min(idx + cycle[p % 2], J)
-            for q in range(end - idx):
-                pat_l.append(p)
-                row_l.append(2 * q + (p % 2))  # odd patterns are shifted by one mode
-            idx, p = end, p + 1
-        n_pat = p
+        # ---- beam-splitter -> (pattern, row) placement
+        pair_pat = torch.cat([torch.zeros(half_N, dtype=torch.long), torch.ones(half_N - 1, dtype=torch.long)])
+        pair_row = torch.cat([torch.arange(0, N, 2, dtype=torch.long), torch.arange(1, N - 1, 2, dtype=torch.long)])
 
-        pat = torch.tensor(pat_l, dtype=torch.long)
-        r = torch.tensor(row_l, dtype=torch.long)
+        pat = (torch.arange(half_N, dtype=torch.long).unsqueeze(1) * 2 + pair_pat.unsqueeze(0)).reshape(-1)
+        r = pair_row.repeat(half_N)
 
-        def flat(row, col):
+        def flat(row: torch.Tensor, col: torch.Tensor) -> torch.Tensor:
             return (pat * N + row) * N + col
 
         mix_index = torch.cat([flat(r, r), flat(r + 1, r + 1), flat(r, r + 1), flat(r + 1, r)])
-        mix_const = torch.zeros(n_pat, N, N, dtype=self.cdtype)
+        mix_const = torch.zeros(N, N, N, dtype=self.cdtype)
         mix_const[1::2, 0, 0] = 1.0  # odd patterns leave the two edge modes untouched
         mix_const[1::2, N - 1, N - 1] = 1.0
 
-        # ---- phase -> (layer, mode) placement, same consumption order as the original layer loop
+        # ---- phase -> (layer, mode) placement
         idx_v1 = list(range(0, N, 2))
         idx_v2 = list(range(1, N - 1, 2))
         layer_specs = [(False, idx_v1), (True, idx_v1), (False, idx_v2), (True, idx_v2)]
@@ -837,71 +826,65 @@ class Clements(Mesh):
     def _compute_mixing_layer(self) -> torch.Tensor:
         """
         Generate the static mixing layers (directional couplers) for the Clements
-        architecture. Phase shift layers are excluded.
+        architecture using precomputed scatter indices. Phase shift layers are excluded.
 
         Returns
         -------
         torch.Tensor
-            Tensor of matrices M (2N, N, N).
+            Tensor of mixing matrices ``M`` of shape ``(2 * n_modes, n_modes, n_modes)``.
         """
-        # A balanced chip has a fixed sigma = pi/4: it is not trained, and ``forward`` never rebuilds M.
-        sigma = self.sigma if self.unbalanced_beam_splitters else self.sigma.detach()
-        BS = self._bs_tensor(sigma)
+        N = self.n_modes
+        sigma = (self.sigma if self.unbalanced_beam_splitters else self.sigma.detach()).to(dtype=self.dtype)
 
-        eye_1 = torch.eye(1, device=self.device, dtype=self.cdtype)
-        cycle = [self.n_modes // 2, self.n_modes // 2 - 1]
-        idx = 0
-        pattern = []
+        c = torch.cos(sigma)
+        s = torch.sin(sigma)
+        zeros = torch.zeros_like(c)
+        diag = torch.complex(c, zeros)
+        off = torch.complex(zeros, s)
 
-        while idx < self.n_phases // 2:
-            repeat_count = cycle[len(pattern) % 2]
-            end_idx = min(idx + repeat_count, self.n_phases // 2)
+        vals = torch.cat([diag, diag, off, off])
+        mix_const = self._mix_const if self._mix_const.device == sigma.device else self._mix_const.to(sigma.device)
+        mix_index = self._mix_index if self._mix_index.device == sigma.device else self._mix_index.to(sigma.device)
 
-            if len(pattern) % 2 == 0:
-                L = torch.block_diag(*BS[idx:end_idx])
-            else:
-                L = torch.block_diag(eye_1, *BS[idx:end_idx], eye_1)
-            pattern.append(L)
-            idx = end_idx
-        M = torch.stack(pattern)
-
-        # BS(sigma) are assumed identical in a single MZI we repeat the mixing matrices twice
-        return M.repeat_interleave(2, dim=0)
+        M_pat = mix_const.index_copy(0, mix_index, vals).view(N, N, N)
+        # Each MZI uses the same splitting matrix twice; expand avoids duplicating storage.
+        return M_pat.unsqueeze(1).expand(N, 2, N, N).reshape(2 * N, N, N)
 
     def U_from_phases(self, phases: torch.Tensor) -> torch.Tensor:
         """
-        Calculate the 2D unitary matrix representation of the processor on the
-        basis of the provided phase array.
+        Calculate the unitary matrix representation of the processor from the
+        provided optical phases.
 
-        Phases are split into internal (0 to n_phases/2 - 1) and
-        external (n_phases/2 to n_phases). They are applied alternately across layers:
-            - Layer type 1 (V1): n_modes/2 external/internal phases (even positions, starting at mode 0)
-            - Layer type 2 (V2): n_modes/2 - 1 external/internal phases (odd positions, starting at mode 1)
+        Phases are split into internal (``0`` to ``n_phases // 2 - 1``) and
+        external (``n_phases // 2`` to ``n_phases - 1``) and applied alternately
+        across even (V1) and odd (V2) mode layers.
 
         Parameters
         ----------
         phases : torch.Tensor
-            Tensor of optical phases in rad. Shape (n_phases,) or (B, n_phases).
+            Tensor of optical phases in rad. Shape ``(n_phases,)`` or ``(B, n_phases)``.
 
         Returns
         -------
         torch.Tensor
-            The complex unitary matrix resulting from the propagation.
-            Shape (n_modes, n_modes) or (B, n_modes, n_modes).
+            Complex unitary matrix resulting from propagation.
+            Shape ``(n_modes, n_modes)`` or ``(B, n_modes, n_modes)``.
 
         Raises
         ------
         ValueError
-            If the last dimension of the input array does not match the
-            expected number of phases for the mesh.
+            If the last dimension of ``phases`` does not match ``self.n_phases``.
         """
-
-        # Input validation
         if phases.shape[-1] != self.n_phases:
             raise ValueError(f"Dimension mismatch: expected {self.n_phases} elements, found {phases.shape[-1]}.")
 
+        is_1d = phases.ndim == 1
+        phases = phases.to(device=self.device, dtype=self.dtype)
+        if is_1d:
+            phases = phases.unsqueeze(0)
+
         U = self._propagate(phases @ self.phase_map.T).contiguous()
-        return U
+        return U.squeeze(0) if is_1d else U
 
     def _forward_unitary(self, phases: torch.Tensor) -> torch.Tensor:
         # ``phases`` already went through the phase map (folded into the cross-talk matrix by Mesh.forward)
@@ -909,73 +892,66 @@ class Clements(Mesh):
 
     def _propagate(self, phases: torch.Tensor) -> torch.Tensor:
         """
-        Propagate light through the whole mesh given the *remapped* phases, shape (B, n_phases) -> (B, N, N).
+        Propagate light through the mesh given remapped phases of shape ``(B, n_phases)``,
+        returning a ``(B, N, N)`` view.
 
-        The mesh is a chain of 2N layers, each ``M_l @ diag(d_l)`` with d_l the phase screen of layer l:
-
-            U = (M_{L-1} D_{L-1}) @ ... @ (M_1 D_1) @ (M_0 D_0)
-
-        Two things make this much cheaper than multiplying B small matrices layer by layer:
-
-        1. All phase screens are built at once (one exp + one index_copy) instead of one ones/index_put/exp per layer.
-        2. The batch is folded into the *columns* of the running product, U of shape (N, B, N). Since the mixing
-           matrix M_l is shared by all samples, ``M_l @ U`` for the whole batch is a single (N x N)@(N x B*N) GEMM,
-           rather than B tiny batched matmuls. The phase screen is applied to the rows of U as a cheap elementwise
-           product *before* the GEMM, so in the backward pass the (dense) matrix gradient is only ever needed for U
-           and, when the splitting ratios are trained, for the shared M_l - never per sample.
-
-        Returns a (B, N, N) view of the (N, B, N) result (not necessarily contiguous).
+        All ``2 * N`` phase screens are built in a single vectorized step, and the batch
+        dimension is folded into the columns of ``U`` of shape ``(N, B, N)`` so each
+        layer reduces to an elementwise row scaling followed by a single ``(N, N) @ (N, B*N)``
+        GEMM.
         """
         B = phases.shape[0]
         N, L = self.n_modes, self.n_mixing_layers
 
-        if phases.device.type == "cpu":
-            # complex exp is a scalar loop on CPU; cos/sin are vectorized (~2.4x faster, same value to 1 ulp)
-            E = torch.complex(torch.cos(phases), torch.sin(phases))
-        else:
-            E = torch.exp(1j * phases)  # one cheap kernel on GPU
+        E = torch.complex(torch.cos(phases), torch.sin(phases))
         screens = torch.ones(L * N, B, dtype=self.cdtype, device=phases.device)
-        screens = screens.index_copy(0, self._phase_pos, E.T).view(L, N, B)  # unused modes keep phase factor 1
+        screens = screens.index_copy(0, self._phase_pos, E.T).view(L, N, B)
 
-        # unbind (not screens[l] / M[l]): its backward is one stack instead of L zero-filled full-size gradients
         screens = screens.unbind(0)
-        Ms = self.M.unbind(0)
+        # Every pair of consecutive mixing layers shares the same matrix M[2*p] == M[2*p + 1]
+        Ms = self.M[::2].unbind(0)
 
         # First layer acts on the identity: (M_0 @ diag(d_0))[i, j] = M_0[i, j] * d_0[j]
-        d0 = screens[0].T.contiguous()  # (B, N); contiguous operands keep U in a plain (N, B, N) layout
-        U = Ms[0].unsqueeze(1) * d0.unsqueeze(0)  # (N, 1, N) * (1, B, N) -> (N, B, N)
+        d0 = screens[0].T.contiguous()
+        U = Ms[0].unsqueeze(1) * d0.unsqueeze(0)
         for l in range(1, L):
-            U = U * screens[l].unsqueeze(2)  # phase screen on the rows: (N, B, 1)
-            U = torch.mm(Ms[l], U.reshape(N, B * N)).view(N, B, N)
+            U = U * screens[l].unsqueeze(2)
+            U = torch.mm(Ms[l >> 1], U.reshape(N, B * N)).view(N, B, N)
         return U.permute(1, 0, 2)
 
     def phases_from_U(
         self, U_target: torch.Tensor, target_infidelity: float = 1e-6, verbose: bool = False, **kwargs
     ) -> torch.Tensor:
         """
-        Decomposes a target unitary matrix into the phases of the Clements mesh.
+        Decompose a target unitary matrix into the phases of the Clements mesh.
 
         Parameters
         ----------
         U_target : torch.Tensor
-            Target unitary matrix. Shape (n_modes, n_modes) or (B, n_modes, n_modes).
+            Target unitary matrix. Shape ``(n_modes, n_modes)`` or ``(B, n_modes, n_modes)``.
         target_infidelity : float, optional
-            Target infidelity threshold. Default is 1e-6.
+            Tolerance for the unitarity check during decomposition. Default is ``1e-6``.
         verbose : bool, optional
-            Flag for printing decomposition information. Default is False.
+            If True, prints decomposition progress and reachability diagnostics.
+            Default is False.
 
         Returns
         -------
         torch.Tensor
-            Tensor of phases matching the mesh configuration.
+            Tensor of phases in ``[0, 2π)`` matching the mesh configuration.
+            Shape ``(n_phases,)`` or ``(B, n_phases)``.
         """
+        is_2d = U_target.ndim == 2
+        if is_2d:
+            U_target = U_target.unsqueeze(0)
+
         _, Tlist = self.decompose(U=U_target, tol=target_infidelity, verbose=verbose)
 
         th = torch.stack([t.theta for t in Tlist], dim=1)
         ph = torch.stack([t.phi for t in Tlist], dim=1)
         phases = torch.cat([th, ph], dim=1)
 
-        # Remapping the redundant external phases (exluding the first n / 2, not involved in any MZI ring)
+        # Remapping redundant external phases (excluding the first n_modes / 2, not involved in any MZI ring)
         idx_start = self.n_modes // 2
         idx_end = self.n_modes - 1
         offset = self.n_phases // 2
@@ -986,7 +962,34 @@ class Clements(Mesh):
             for k in range(counter):
                 phases[:, ii + (k + 1) * delta] -= phases[:, ii]
             counter += 2
-        return torch.remainder(phases, 2 * torch.pi)
+
+        phases.remainder_(2 * torch.pi)
+        return phases.squeeze(0) if is_2d else phases
+
+    @staticmethod
+    def _mzi_2x2(
+        theta: torch.Tensor,
+        phi: torch.Tensor,
+        sigma: torch.Tensor,
+    ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
+        """Compute the four non-trivial complex entries ``(t00, t01, t10, t11)`` of a 2x2 MZI block."""
+        cs = torch.cos(sigma)
+        ss = torch.sin(sigma)
+        c2 = cs * cs
+        s2 = ss * ss
+        sin2s = 2.0 * cs * ss
+
+        e_itheta = torch.complex(torch.cos(theta), torch.sin(theta))
+        half_theta = 0.5 * theta
+        cos_half = torch.cos(half_theta)
+        e_ihalf = torch.complex(cos_half, torch.sin(half_theta))
+        e_iphi = torch.complex(torch.cos(phi), torch.sin(phi))
+
+        t00 = e_iphi * (e_itheta * c2 - s2)
+        t01 = 1j * e_ihalf * (cos_half * sin2s)
+        t10 = e_iphi * t01
+        t11 = c2 - e_itheta * s2
+        return t00, t01, t10, t11
 
     @staticmethod
     def mzi_matrix(
@@ -997,26 +1000,24 @@ class Clements(Mesh):
         sigma: torch.Tensor,
         N: int,
     ) -> torch.Tensor:
-        """Build a batch (B) of N×N MZI unitary matrices.
+        """Build a batch ``(B,)`` of ``N x N`` MZI unitary matrices.
 
-        The non-trivial 2×2 block at column/row indices (m, n) is defined by:
+        The non-trivial 2×2 block at column/row indices ``(m, n)`` is defined by::
 
-        T[m,m] = exp(iφ) * (exp(iθ)cos²(σ) - sin²(σ))
-        T[m,n] = i * exp(iθ/2) * cos(θ/2) * sin(2σ)
-        T[n,m] = i * exp(i(φ + θ/2)) * cos(θ/2) * sin(2σ)
-        T[n,n] = cos²(σ) - exp(iθ)sin²(σ)
-
-        All other diagonal entries are 1, off-diagonal entries are 0.
+            T[m,m] = exp(iφ) * (exp(iθ)cos²(σ) - sin²(σ))
+            T[m,n] = i * exp(iθ/2) * cos(θ/2) * sin(2σ)
+            T[n,m] = i * exp(i(φ + θ/2)) * cos(θ/2) * sin(2σ)
+            T[n,n] = cos²(σ) - exp(iθ)sin²(σ)
 
         Parameters
         ----------
         m : int
             Index of the first affected mode.
         n : int
-            Index of the second affected mode (typically n = m + 1).
-        theta : torch.Tensor, shape (B,)
+            Index of the second affected mode (typically ``n = m + 1``).
+        theta : torch.Tensor, shape ``(B,)``
             Internal phase angles.
-        phi : torch.Tensor, shape (B,)
+        phi : torch.Tensor, shape ``(B,)``
             External phase angles.
         sigma : torch.Tensor
             Beam splitter angle.
@@ -1025,8 +1026,8 @@ class Clements(Mesh):
 
         Returns
         -------
-        torch.Tensor, shape (B, N, N)
-            Batch of MZI unitary matrices in ``self.cdtype``.
+        torch.Tensor, shape ``(B, N, N)``
+            Batch of MZI unitary matrices.
 
         Sources
         -------
@@ -1035,15 +1036,15 @@ class Clements(Mesh):
         """
         B = theta.shape[0]
         dtype = _COMPLEX_OF[theta.dtype]
-        T = torch.eye(N, dtype=dtype, device=theta.device).unsqueeze(0).repeat(B, 1, 1)
+        t00, t01, t10, t11 = Clements._mzi_2x2(theta, phi, sigma)
 
-        j = 1j
-
-        T[:, m, m] = torch.exp(j * phi) * (torch.exp(j * theta) * torch.cos(sigma) ** 2 - torch.sin(sigma) ** 2)
-        T[:, m, n] = j * torch.exp(j * theta / 2) * torch.cos(theta / 2) * torch.sin(2 * sigma)
-        T[:, n, m] = j * torch.exp(j * (phi + theta / 2)) * torch.cos(theta / 2) * torch.sin(2 * sigma)
-        T[:, n, n] = -torch.exp(j * theta) * torch.sin(sigma) ** 2 + torch.cos(sigma) ** 2
-        return T.to(dtype)
+        T = torch.zeros((B, N, N), dtype=dtype, device=theta.device)
+        T.diagonal(dim1=-2, dim2=-1).fill_(1.0)
+        T[:, m, m] = t00
+        T[:, m, n] = t01
+        T[:, n, m] = t10
+        T[:, n, n] = t11
+        return T
 
     @staticmethod
     def mzi_matrix_dag(
@@ -1062,40 +1063,37 @@ class Clements(Mesh):
         m : int
             Index of the first affected mode.
         n : int
-            Index of the second affected mode (n = m+1).
-        theta : torch.Tensor, shape (B,)
+            Index of the second affected mode (``n = m + 1``).
+        theta : torch.Tensor, shape ``(B,)``
             Internal phase angles.
-        phi : torch.Tensor, shape (B,)
+        phi : torch.Tensor, shape ``(B,)``
             External phase angles.
-        sigma : torch.Tensor, optional
+        sigma : torch.Tensor
             Beam splitter angle.
         N : int
             Matrix size.
 
         Returns
         -------
-        torch.Tensor, shape (B, N, N)
-            Conjugate transpose T(m, n, θ, φ, σ)^†.
+        torch.Tensor, shape ``(B, N, N)``
+            Conjugate transpose ``T(m, n, θ, φ, σ)^†``.
         """
-        return torch.adjoint(Clements.mzi_matrix(m, n, theta, phi, sigma, N))
+        B = theta.shape[0]
+        dtype = _COMPLEX_OF[theta.dtype]
+        t00, t01, t10, t11 = Clements._mzi_2x2(theta, phi, sigma)
+
+        T_dag = torch.zeros((B, N, N), dtype=dtype, device=theta.device)
+        T_dag.diagonal(dim1=-2, dim2=-1).fill_(1.0)
+        T_dag[:, m, m] = t00.conj()
+        T_dag[:, m, n] = t10.conj()
+        T_dag[:, n, m] = t01.conj()
+        T_dag[:, n, n] = t11.conj()
+        return T_dag
 
     @staticmethod
-    def _phases_null_right(row: int, col: int, W: torch.Tensor, sigma: torch.Tensor) -> tuple:
+    def _phases_null_right(row: int, col: int, W: torch.Tensor, sigma: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
         """
-        Solve for (theta, phi) such that (W @ T^†)[row, col] = 0.
-
-        T^† acts on column pair (col, col+1). The annihilation condition is:
-
-        .. code-block:: none
-
-            W[row, col] · conj(T[col, col]) + W[row, col+1] · conj(T[col, col+1]) = 0
-
-        Substituting the MZI entries and simplifying gives the ratio:
-
-        .. code-block:: none
-
-            r = -W[row, col+1] / W[row, col]
-            theta = 2·arctan|r|,   phi = -angle(r)
+        Solve for ``(theta, phi)`` such that ``(W @ T^†)[row, col] = 0``.
 
         Parameters
         ----------
@@ -1103,84 +1101,83 @@ class Clements(Mesh):
             Row index of the element to annihilate.
         col : int
             Column index of the element to annihilate.
-        W : torch.Tensor, shape (B, N, N)
+        W : torch.Tensor, shape ``(B, N, N)``
             Current working matrix batch.
+        sigma : torch.Tensor
+            Beam splitter angle.
 
         Returns
         -------
-        theta : torch.Tensor, shape (B,)
-            Internal phase angles in [0, 2π).
-        phi : torch.Tensor, shape (B,)
-            External phase angles in [0, 2π).
+        theta : torch.Tensor, shape ``(B,)``
+            Internal phase angles in ``[0, 2π)``.
+        phi : torch.Tensor, shape ``(B,)``
+            External phase angles in ``[0, 2π)``.
         """
-        a = W[:, row, col]  # element to annihilate, shape (B,)
-        b = W[:, row, col + 1]  # neighbouring column, shape (B,)
+        a = W[:, row, col]
+        b = W[:, row, col + 1]
 
-        s = torch.cos(torch.atan(torch.abs(b / a))) / torch.sin(2 * sigma)
-        s = s.clamp(-1, 1)
-        theta = 2 * torch.acos(s)
+        cs = torch.cos(sigma)
+        ss = torch.sin(sigma)
+        c2 = cs * cs
+        s2 = ss * ss
+        sin2s = 2.0 * cs * ss
+
+        abs_a = a.abs()
+        abs_b = b.abs()
+        s = (abs_a / torch.hypot(abs_a, abs_b).clamp_min(torch.finfo(abs_a.dtype).tiny)) / sin2s
+        theta = 2.0 * torch.acos(s.clamp(-1.0, 1.0))
 
         phi = (
-            -torch.angle(b / a)
+            -torch.angle(b * a.conj())
             - torch.pi / 2
-            + theta / 2
-            + torch.atan2(
-                -torch.cos(sigma) ** 2 * torch.sin(theta),
-                (-torch.sin(sigma) ** 2 + torch.cos(sigma) ** 2 * torch.cos(theta)),
-            )
+            + 0.5 * theta
+            + torch.atan2(-c2 * torch.sin(theta), -s2 + c2 * torch.cos(theta))
         )
 
         return torch.remainder(theta, 2 * torch.pi), torch.remainder(phi, 2 * torch.pi)
 
     @staticmethod
-    def _phases_null_left(row: int, col: int, W: torch.Tensor, sigma: torch.Tensor) -> tuple:
+    def _phases_null_left(row: int, col: int, W: torch.Tensor, sigma: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
         """
-        Solve for (theta, phi) such that (T @ W)[row+1, col] = 0.
-
-        T acts on row pair (row, row+1). The annihilation condition is:
-
-        .. code-block:: none
-
-            T[row+1, row] * W[row, col] + T[row+1, row+1] * W[row+1, col] = 0
-
-        Substituting the MZI entries and simplifying gives:
-
-        .. code-block:: none
-
-            r = +W[row, col] / W[row+1, col]
-            theta = 2·arctan|r|,   phi = -angle(r)
+        Solve for ``(theta, phi)`` such that ``(T @ W)[row + 1, col] = 0``.
 
         Parameters
         ----------
         row : int
-            Row index such that W[row+1, col] is the element to annihilate.
+            Row index such that ``W[row + 1, col]`` is the element to annihilate.
         col : int
             Column index of the element to annihilate.
-        W : torch.Tensor, shape (B, N, N)
+        W : torch.Tensor, shape ``(B, N, N)``
             Current working matrix batch.
+        sigma : torch.Tensor
+            Beam splitter angle.
 
         Returns
         -------
-        theta : torch.Tensor, shape (B,)
-            Internal phase angles in [0, 2π).
-        phi : torch.Tensor, shape (B,)
-            External phase angles in [0, 2π).
+        theta : torch.Tensor, shape ``(B,)``
+            Internal phase angles in ``[0, 2π)``.
+        phi : torch.Tensor, shape ``(B,)``
+            External phase angles in ``[0, 2π)``.
         """
-        a = W[:, row + 1, col]  # element to annihilate, shape (B,)
-        b = W[:, row, col]  # neighbouring row, shape (B,)
+        a = W[:, row + 1, col]
+        b = W[:, row, col]
 
-        s = torch.cos(torch.atan(torch.abs(b / a))) / torch.sin(2 * sigma)
-        s = s.clamp(-1, 1)
-        theta = 2 * torch.acos(s)
+        cs = torch.cos(sigma)
+        ss = torch.sin(sigma)
+        c2 = cs * cs
+        s2 = ss * ss
+        sin2s = 2.0 * cs * ss
+
+        abs_a = a.abs()
+        abs_b = b.abs()
+        s = (abs_a / torch.hypot(abs_a, abs_b).clamp_min(torch.finfo(abs_a.dtype).tiny)) / sin2s
+        theta = 2.0 * torch.acos(s.clamp(-1.0, 1.0))
 
         phi = (
-            -torch.angle(b / a)
+            -torch.angle(b * a.conj())
             + torch.pi / 2
-            - theta / 2
-            + torch.atan2(
-                -torch.sin(sigma) ** 2 * torch.sin(theta),
-                (torch.cos(sigma) ** 2 - torch.sin(sigma) ** 2 * torch.cos(theta)),
-            )
+            - 0.5 * theta
+            + torch.atan2(-s2 * torch.sin(theta), c2 - s2 * torch.cos(theta))
         )
 
         return torch.remainder(theta, 2 * torch.pi), torch.remainder(phi, 2 * torch.pi)
@@ -1194,45 +1191,37 @@ class Clements(Mesh):
         sigma: torch.Tensor,
     ) -> torch.Tensor:
         """
-        Convert a left MZI op into an equivalent right MZI op.
-
-        After undoing the left-application (W ← T^† @ W), the matrix W has a
-        non-zero off-diagonal entry W[m, n]. Solves for phi_new such that:
-
-        .. code-block:: none
-
-            (W @ T(m, n, theta, phi_new)^†)[m, n] = 0
-
-        keeping theta unchanged. The condition simplifies to:
-
-        .. code-block:: none
-
-            r = W[m, m] / W[m, n]
-            phi_new = angle(r) % 2π
+        Convert a left MZI op into an equivalent right MZI op by solving for
+        ``phi_new`` such that ``(W @ T(m, n, theta, phi_new)^†)[m, n] = 0``.
 
         Parameters
         ----------
         m : int
             Index of the first affected mode.
         n : int
-            Index of the second affected mode (n = m+1).
-        W : torch.Tensor, shape (B, N, N)
+            Index of the second affected mode (``n = m + 1``).
+        W : torch.Tensor, shape ``(B, N, N)``
             Working matrix batch after undoing the left application.
+        theta : torch.Tensor, shape ``(B,)``
+            Unchanged internal phase angles.
+        sigma : torch.Tensor
+            Beam splitter angle.
 
         Returns
         -------
-        torch.Tensor, shape (B,)
-            New external phase angles phi_new for the equivalent right op.
+        torch.Tensor, shape ``(B,)``
+            New external phase angles ``phi_new`` for the equivalent right op.
         """
+        cs = torch.cos(sigma)
+        ss = torch.sin(sigma)
+        c2 = cs * cs
+        s2 = ss * ss
 
         phi_new = (
-            -torch.angle(W[:, m, n] / W[:, m, m])
+            -torch.angle(W[:, m, n] * W[:, m, m].conj())
             + torch.pi / 2
-            - theta / 2
-            + torch.atan2(
-                -torch.sin(sigma) ** 2 * torch.sin(theta),
-                (torch.cos(sigma) ** 2 - torch.sin(sigma) ** 2 * torch.cos(theta)),
-            )
+            - 0.5 * theta
+            + torch.atan2(-s2 * torch.sin(theta), c2 - s2 * torch.cos(theta))
         )
 
         return torch.remainder(phi_new, 2 * torch.pi)
@@ -1247,124 +1236,122 @@ class Clements(Mesh):
         """
         Batched Clements decomposition of a unitary matrix batch.
 
-        Factorises each matrix in the batch as:
-
-        .. code-block:: none
+        Factorises each matrix in the batch as::
 
             U = D @ T_1 @ T_2 @ ... @ T_K
 
-        where D is a diagonal unitary and every T_k is a right-multiplication MZI.
-
-        **Pass 1** — standard Clements alternating sweep:
-
-        - Even diagonals: RIGHT ops  ``W ← W @ T^†``  (zero lower columns)
-        - Odd  diagonals: LEFT  ops  ``W ← T @ W``    (zero lower rows)
-
-        After this pass W is diagonal.
-
-        **Pass 2** — convert each LEFT op to an equivalent RIGHT op:
-
-        .. code-block:: none
-
-            W       ← T(theta, phi_old)^† @ W        # undo the left application
-            phi_new  = solve( (W @ T^†)[m,n] = 0 )   # same theta, new phi
-            W       ← W @ T(theta, phi_new)^†
-
-        The converted op is appended to right_ops.
+        where ``D`` is a diagonal unitary and every ``T_k`` is a right-multiplication MZI,
+        using in-place 2-row / 2-column updates on the working matrix ``W``.
 
         Parameters
         ----------
-        U : torch.Tensor, shape (B, N, N)
-            Batch of B unitary N x N matrices to decompose.
+        U : torch.Tensor, shape ``(B, N, N)``
+            Batch of ``B`` unitary ``N x N`` matrices to decompose.
         tol : float, optional
-            Absolute tolerance for the unitarity check. Default is 1e-11.
+            Absolute tolerance for the unitarity check. Default is ``1e-11``.
+        verbose : bool, optional
+            Flag for printing decomposition information. Default is False.
 
         Returns
         -------
-        D : torch.Tensor, shape (B, N, N)
+        D : torch.Tensor, shape ``(B, N, N)``
             Diagonal unitary batch.
         right_ops : list[MZIOp]
-            All MZI ops in application order. Reconstruct with
-            ``U = D @ T_K @ ... @ T_1`` (reversed, using ``mzi_matrix`` not dag).
-        verbose : bool, optional
-            Flag for printing decomposition information. Default is False.
+            All MZI ops sorted by mesh index.
 
         Raises
         ------
         ValueError
             If one or more matrices in the batch are not unitary.
         """
-        U = U.to(self.device)
         cdtype = self.cdtype
+        U = U.to(device=self.device, dtype=cdtype)
         B, _, N = U.shape
 
         # Unitarity check: U @ U^dag ~= I
-        UUd = torch.bmm(U, torch.adjoint(U)).to(cdtype)
-        I = torch.eye(N, dtype=cdtype, device=U.device).unsqueeze(0).repeat(B, 1, 1)
-
-        if not torch.allclose(UUd, I, atol=tol, rtol=0):
+        UUd = torch.bmm(U, torch.adjoint(U))
+        eye = torch.eye(N, dtype=cdtype, device=self.device)
+        if not torch.allclose(UUd, eye, atol=tol, rtol=0):
             raise ValueError("One or more matrices in the batch are not unitary.")
+        del UUd
 
-        W: torch.Tensor = U.clone().detach().to(cdtype)
-        right_ops: list[MZIOp] = []  # ops applied as  W <- W @ T^dag
-        left_ops: list[MZIOp] = []  # ops applied as  W <- T  @ W
+        W: torch.Tensor = U.clone()
+        right_ops: list[MZIOp] = []  # ops applied as W <- W @ T^dag
+        left_ops: list[MZIOp] = []  # ops applied as W <- T @ W
 
-        # counter to select MZI from the mesh during decomposition (alternating front and bottom)
         start_idx = 0
         end_idx = self.n_phases // 2 - 1
+        step_stride = self.n_modes // 2 - 1
 
         if verbose:
             print(f"[{'INFO':<7}] Beginning unitary decomposition...")
 
-        global_counter = 0
         for k, i in enumerate(range(N - 2, -1, -1)):
-            if k % 2 == 0:  # RIGHT ops: zero W[row, col] via  W <- W @ T(col, col+1)^dag
+            if k % 2 == 0:  # RIGHT ops: zero W[row, col] via W <- W @ T(col, col+1)^dag
                 for counter, j in enumerate(reversed(range(N - 1 - i))):
                     row, col = i + j + 1, j
-                    idx = start_idx + (self.n_modes // 2 - 1) * counter
+                    idx = start_idx + step_stride * counter
                     sigma = self.sigma[idx]
                     theta, phi = self._phases_null_right(row, col, W, sigma)
                     right_ops.append(MZIOp(m=col, n=col + 1, theta=theta, phi=phi, sigma=sigma, index=idx))
 
-                    W = torch.bmm(W, self.mzi_matrix_dag(m=col, n=col + 1, theta=theta, phi=phi, sigma=sigma, N=N)).to(cdtype)
-                    global_counter += 1
+                    t00, t01, t10, t11 = self._mzi_2x2(theta, phi, sigma)
+                    w_m = W[:, :, col].clone()
+                    w_n = W[:, :, col + 1]
+                    W[:, :, col] = w_m * t00.conj().unsqueeze(1) + w_n * t01.conj().unsqueeze(1)
+                    W[:, :, col + 1] = w_m * t10.conj().unsqueeze(1) + w_n * t11.conj().unsqueeze(1)
 
                 start_idx += 1
 
-            else:  # LEFT ops: zero W[row+1, col] via  W <- T(row, row+1) @ W
+            else:  # LEFT ops: zero W[row+1, col] via W <- T(row, row+1) @ W
                 for counter, j in enumerate(range(N - 1 - i)):
                     row, col = i + j, j
-                    idx = end_idx - (self.n_modes // 2 - 1) * counter
+                    idx = end_idx - step_stride * counter
                     sigma = self.sigma[idx]
                     theta, phi = self._phases_null_left(row, col, W, sigma)
                     left_ops.append(MZIOp(m=row, n=row + 1, theta=theta, phi=phi, sigma=sigma, index=idx))
 
-                    W = torch.bmm(self.mzi_matrix(m=row, n=row + 1, theta=theta, phi=phi, sigma=sigma, N=N), W).to(cdtype)
-                    global_counter += 1
+                    t00, t01, t10, t11 = self._mzi_2x2(theta, phi, sigma)
+                    w_m = W[:, row, :].clone()
+                    w_n = W[:, row + 1, :]
+                    W[:, row, :] = t00.unsqueeze(1) * w_m + t01.unsqueeze(1) * w_n
+                    W[:, row + 1, :] = t10.unsqueeze(1) * w_m + t11.unsqueeze(1) * w_n
 
                 end_idx -= 1
 
-        # Check if W is diagonal
-        diff = torch.abs(W - torch.diag_embed(torch.diagonal(W, dim1=-2, dim2=-1)))
-        is_non_diagonal = (diff > 1e-12).any(dim=(-2, -1))
-        n_non_diag = is_non_diagonal[is_non_diagonal == True].numel()
-
         if verbose:
+            diff = torch.abs(W - torch.diag_embed(torch.diagonal(W, dim1=-2, dim2=-1)))
+            n_non_diag = int((diff > 1e-12).any(dim=(-2, -1)).sum().item())
             if n_non_diag:
-                print(f"[{'WARNING':<7}] Reachability check failed\n{'':<10}{n_non_diag} of {B} matrices are unreachable (splitting ratio imperfections).")
+                print(
+                    f"[{'WARNING':<7}] Reachability check failed\n"
+                    f"{'':<10}{n_non_diag} of {B} matrices are unreachable (splitting ratio imperfections)."
+                )
             else:
                 print(f"[{'INFO':<7}] Reachability check passed: all {B} matrices are reachable.")
 
-        # W is diagonal, convert each LEFT op into an equivalent RIGHT op (batch).
+        # Convert each LEFT op into an equivalent RIGHT op
         for op in reversed(left_ops):
-            # Undo the left application
-            W = torch.bmm(self.mzi_matrix_dag(m=op.m, n=op.n, theta=op.theta, phi=op.phi, sigma=op.sigma, N=N), W).to(cdtype)
+            t00, t01, t10, t11 = self._mzi_2x2(op.theta, op.phi, op.sigma)
 
-            # Compute phi_new that re-zeroes W[m, n] via a right op
+            # Undo the left application: W <- T^dag @ W
+            w_row_m = W[:, op.m, :].clone()
+            w_row_n = W[:, op.n, :]
+            W[:, op.m, :] = t00.conj().unsqueeze(1) * w_row_m + t10.conj().unsqueeze(1) * w_row_n
+            W[:, op.n, :] = t01.conj().unsqueeze(1) * w_row_m + t11.conj().unsqueeze(1) * w_row_n
+
+            # Compute phi_new that re-zeroes W[m, n] via a right op (theta and sigma are unchanged)
             phi_new = self._push_left_to_right(m=op.m, n=op.n, W=W, theta=op.theta, sigma=op.sigma)
+            dphi = phi_new - op.phi
+            phase_shift = torch.complex(torch.cos(dphi), torch.sin(dphi))
+            t00_new = phase_shift * t00
+            t10_new = phase_shift * t10
 
-            # Apply the equivalent right op
-            W = torch.bmm(W, self.mzi_matrix_dag(m=op.m, n=op.n, theta=op.theta, phi=phi_new, sigma=op.sigma, N=N)).to(cdtype)
+            # Apply the equivalent right op: W <- W @ T(theta, phi_new)^dag
+            w_col_m = W[:, :, op.m].clone()
+            w_col_n = W[:, :, op.n]
+            W[:, :, op.m] = w_col_m * t00_new.conj().unsqueeze(1) + w_col_n * t01.conj().unsqueeze(1)
+            W[:, :, op.n] = w_col_m * t10_new.conj().unsqueeze(1) + w_col_n * t11.conj().unsqueeze(1)
 
             right_ops.append(MZIOp(m=op.m, n=op.n, theta=op.theta, phi=phi_new, sigma=op.sigma, index=op.index))
 
