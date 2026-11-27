@@ -36,9 +36,7 @@ def get_device(device: str | torch.device | None = None) -> torch.device:
         device = torch.device("cpu")
     return device
 
-def sinkhorn(
-    U: torch.Tensor, tol: float = 1e-6, max_iter: int = 1000
-) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+def sinkhorn(U: torch.Tensor, tol: float = 1e-6, max_iter: int = 1000) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
     """
     Normalize a (batch of) positive tensors using the Sinkhorn–Knopp algorithm.
 
@@ -124,7 +122,6 @@ def amplitude_fidelity(U_target: torch.Tensor, U_exp: torch.Tensor) -> torch.Ten
     """
     return fidelity(torch.abs(U_target), torch.abs(U_exp))
 
-
 def fidelity(U_target: torch.Tensor, U_exp: torch.Tensor) -> torch.Tensor:
     """
     Calculate the fidelity between two complex unitary tensors.
@@ -166,7 +163,6 @@ def fidelity(U_target: torch.Tensor, U_exp: torch.Tensor) -> torch.Tensor:
     fid = torch.abs(overlap) / N
 
     return fid[0] if is_2d else fid
-
 
 def make_real_border(U: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
     """
@@ -290,9 +286,14 @@ def clements_xtalk_sign(n_modes: int, dtype: torch.dtype = torch.int8) -> torch.
     -------
     torch.Tensor, shape (n_modes * (n_modes - 1), n_modes * (n_modes - 1))
         The sign matrix, with the phase ordering of ``clements_shifters``.
+    
+    Raises:
+    -------
+    ValueError
+        If ``n_modes`` is less than 2 or is not an even integer.
     """
-    if not isinstance(n_modes, int) or n_modes < 2:
-        raise ValueError(f"n_modes must be an integer >= 2, got {n_modes!r}.")
+    if n_modes < 2 or n_modes % 2 != 0:
+        raise ValueError("n_modes must be an even integer >= 2, got {n_modes!r}.")
 
     # The first two columns of external phase shifters (N - 1 shifters in total) only set the phases of the input
     # modes: they do not affect the measured intensities, so they are not part of the cross-talk model.
@@ -325,6 +326,76 @@ def clements_xtalk_sign(n_modes: int, dtype: torch.dtype = torch.int8) -> torch.
     sign = torch.where(on_or_above_path, 1, -1)
 
     return (interacts * sign).to(dtype)
+
+def make_remap(n_modes: int) -> np.ndarray:
+    """
+    Generate the remapping matrix for the Clements -> Bell/Walmsley
+    phase ordering, fully generalized for any even n_modes >= 2.
+    
+    Parameters:
+    -----------
+    n_modes : int
+        Number of optical modes (must be even).
+        
+    Returns:
+    --------
+    np.ndarray
+        Integer remapping matrix with shape (n_phases, n_phases), where
+        n_phases = n_modes * (n_modes - 1).
+    
+    Raises:
+    -------
+    ValueError
+        If ``n_modes`` is less than 2 or is not an even integer.
+    """
+    if n_modes < 2 or n_modes % 2 != 0:
+        raise ValueError("n_modes must be an even integer >= 2")
+
+    N = n_modes * (n_modes - 1)
+    remap = np.zeros((N, N), dtype=int)
+
+    # 1. Direct mapping of the first triangular block (diagonal)
+    T = n_modes * (n_modes - 1) // 2
+    for k in range(T):
+        remap[2 * k, k] = 1
+
+    # 2. Last triangular / cross-talk blocks generation based on n_modes pattern
+    n_last = (n_modes - 1) * (n_modes - 2) // 2
+    col = N - n_last
+
+    groups = []
+    for group in range(n_modes - 2):
+        row0 = n_modes - 1 + group * (n_modes - 1)
+
+        if group % 2 == 0:
+            lengths = list(range(1, n_modes, 2))
+        else:
+            lengths = list(range(2, n_modes, 2))
+
+        current_group = []
+        for length in lengths:
+            current_group.append((col, length))
+            col += 1
+
+        if group > 0:
+            previous_group = groups[-1]
+            if group % 2 == 1:
+                for previous_col, previous_length in previous_group[1:]:
+                    length = previous_length - 1
+                    if length > 0:
+                        remap[row0 : row0 + length, previous_col] -= 1
+            else:
+                for previous_col, previous_length in previous_group:
+                    length = previous_length - 1
+                    if length > 0:
+                        remap[row0 : row0 + length, previous_col] -= 1
+
+        for current_col, length in current_group:
+            remap[row0 : row0 + length, current_col] += 1
+
+        groups.append(current_group)
+
+    return remap
 
 
 if __name__ == "__main__":
