@@ -100,7 +100,6 @@ def sinkhorn(U: torch.Tensor, tol: float = 1e-6, max_iter: int = 1000) -> tuple[
 
     return W, D_in, D_out
 
-
 def amplitude_fidelity(U_target: torch.Tensor, U_exp: torch.Tensor) -> torch.Tensor:
     """
     Calculate the amplitude fidelity between two complex tensors.
@@ -203,7 +202,6 @@ def make_real_border(U: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor, torch
     D_right = torch.diag_embed(ph_right)
     return R, D_left, D_right
 
-
 def get_haar_unitary(
     size: int,
     batch_size: int = 1,
@@ -252,7 +250,6 @@ def get_haar_unitary(
     # Fix the column phases using diag(R) so the distribution is Haar.
     d = torch.diagonal(R, dim1=-2, dim2=-1)
     return Q * (d / d.abs()).unsqueeze(-2)
-
 
 def clements_xtalk_sign(n_modes: int, dtype: torch.dtype = torch.int8) -> torch.Tensor:
     """

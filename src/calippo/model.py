@@ -31,7 +31,7 @@ from abc import ABC, abstractmethod
 import matplotlib.pyplot as plt
 import torch
 
-from calippo.tools import get_device, make_remap
+from calippo.tools import get_device, make_remap, clements_xtalk_sign
 
 
 # Real dtype -> matching complex dtype
@@ -1175,29 +1175,9 @@ class Clements(Mesh):
         tuple[torch.Tensor, torch.Tensor]
             A tuple containing ``(static_phases_mask, xtalk_mask)`` as boolean tensors.
         """
-        N, P = self.n_modes, self.n_phases
-        half_idx = P // 2
-
-        static_phases_mask = torch.ones(P, dtype=torch.bool)
-        static_phases_mask[half_idx : half_idx + N - 1] = False
-
-        cols = torch.cat([torch.full((N // 2 - col % 2,), col, dtype=torch.long) for col in range(N)])
-        modes = torch.cat([torch.arange(col % 2, N - 1, 2, dtype=torch.long) for col in range(N)])
-
-        layer = torch.cat([2 * cols + 1, 2 * cols])
-        mode = torch.cat([modes, modes])
-        is_internal = torch.cat([
-            torch.ones(half_idx, dtype=torch.bool),
-            torch.zeros(half_idx, dtype=torch.bool),
-        ])
-
-        victim_layer, aggressor_layer = layer[:, None], layer[None, :]
-        reach = (layer - 2 * (N - 1 - mode)).clamp(min=2)[:, None]
-
-        internal_victim = is_internal[:, None] & is_internal[None, :] & (victim_layer == aggressor_layer)
-        external_victim = (~is_internal[:, None]) & (reach <= aggressor_layer) & (aggressor_layer <= victim_layer)
-        xtalk_mask = (internal_victim | external_victim) & static_phases_mask[:, None] & static_phases_mask[None, :]
-
+        xtalk_mask = clements_xtalk_sign(self.n_modes).bool()
+        static_phases_mask = xtalk_mask.diagonal().clone()
+    
         return static_phases_mask, xtalk_mask
 
     @property
