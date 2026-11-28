@@ -97,7 +97,7 @@ class Mesh(torch.nn.Module, ABC):
         self.cdtype = _COMPLEX_OF[dtype]
         
         # Register as PyTorch buffers for device compatibility (non-trainable)
-        # TODO: make two properties for static_phases_mask adn xt_mask
+        # TODO: make two properties for static_phases_mask and xt_mask
         sp_mask, xt_mask = self._generate_masks()
         self.register_buffer("static_phases_mask", sp_mask)
         self.register_buffer("xtalk_mask", xt_mask)
