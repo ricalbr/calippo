@@ -216,7 +216,7 @@ def reinitialize_model_parameters(model, current_2pi: float) -> None:
         ideal_xtalk = torch.eye(
             model.n_phases,
             device=model.xtalk.device,
-            dtype=torch.float64,
+            dtype=model.xtalk.dtype,
         )
         model.xtalk.copy_(ideal_xtalk)
         model.xtalk.mul_(2 * torch.pi / (current_2pi**2))
@@ -264,7 +264,7 @@ class CrosstalkManager:
             n = sp_mask.sum().item()
             if n > 0:
                 model.static_phases[sp_mask] = (
-                    torch.rand(n, device=model.static_phases.device, dtype=torch.float64) * 2 * torch.pi
+                    torch.rand(n, device=model.static_phases.device, dtype=model.static_phases.dtype) * 2 * torch.pi
                 )
 
 
@@ -613,6 +613,7 @@ if __name__ == "__main__":
         non_linear=False,
         unbalanced_beam_splitters=True,
         device=device,
+        dtype=torch.float32
     )
     cfg = TrainingConfig()
     datapath = "../../data/clements_6modes_chromium_vienna/20261117_PIC6810.pkl"
