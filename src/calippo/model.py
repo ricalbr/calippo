@@ -31,7 +31,7 @@ from abc import ABC, abstractmethod
 import matplotlib.pyplot as plt
 import torch
 
-from calippo.tools import get_device, make_remap, clements_xtalk_sign
+from calippo.tools import get_device, make_remap, clements_xtalk_sign, bell_xtalk_sign
 
 
 # Real dtype -> matching complex dtype
@@ -98,7 +98,9 @@ class Mesh(torch.nn.Module, ABC):
         
         # Register as PyTorch buffers for device compatibility (non-trainable)
         # TODO: make two properties for static_phases_mask and xt_mask
+        xt_sign = self._generate_xtalk_sign()
         sp_mask, xt_mask = self._generate_masks()
+        self.register_buffer("xtalk_sign", xt_sign, persistent=False)
         self.register_buffer("static_phases_mask", sp_mask)
         self.register_buffer("xtalk_mask", xt_mask)
 
@@ -150,8 +152,23 @@ class Mesh(torch.nn.Module, ABC):
         return self.static_phases_mask.device
 
     @abstractmethod
-    def _generate_masks(self) -> tuple[torch.Tensor, torch.Tensor]:
+    def _generate_xtalk_sign(self) -> torch.Tensor:
         pass
+
+    def _generate_masks(self) -> tuple[torch.Tensor, torch.Tensor]:
+        """
+        Generate the boolean masks for the mesh architecture, specifying
+        which phases and cross-talk elements are physically implemented.
+
+        Returns
+        -------
+        tuple[torch.Tensor, torch.Tensor]
+            A tuple containing ``(static_phases_mask, xtalk_mask)`` as boolean tensors.
+        """
+        xtalk_mask = self._generate_xtalk_sign().bool()
+        static_phases_mask = xtalk_mask.diagonal().clone()
+
+        return static_phases_mask, xtalk_mask
 
     @property
     @abstractmethod
@@ -1166,20 +1183,18 @@ class Clements(Mesh):
         Default is ``torch.float64``.
     """
 
-    def _generate_masks(self) -> tuple[torch.Tensor, torch.Tensor]:
+    def _generate_xtalk_sign(self) -> torch.Tensor:
         """
-        Generate the boolean masks for the Clements architecture, specifying
-        which phases and cross-talk elements are physically implemented.
+        Generate the cross-talk sign matrix for the Clements architecture,
+        encoding which phases and cross-talk elements are physically implemented
+        and their interaction signs.
 
         Returns
         -------
-        tuple[torch.Tensor, torch.Tensor]
-            A tuple containing ``(static_phases_mask, xtalk_mask)`` as boolean tensors.
+        torch.Tensor
+            A tensor of shape ``(n_phases, n_phases)`` with entries in ``{-1, 0, +1}``.
         """
-        xtalk_mask = clements_xtalk_sign(self.n_modes).bool()
-        static_phases_mask = xtalk_mask.diagonal().clone()
-    
-        return static_phases_mask, xtalk_mask
+        return clements_xtalk_sign(self.n_modes, dtype=self.dtype)
 
     @property
     def n_mixing_layers(self) -> int:
@@ -1337,33 +1352,18 @@ class Bell(Mesh):
         Default is ``torch.float64``.
     """
 
-    def _generate_masks(self) -> tuple[torch.Tensor, torch.Tensor]:
+    def _generate_xtalk_sign(self) -> torch.Tensor:
         """
-        Generate the boolean masks for the Bell architecture, specifying which
-        phases and cross-talk elements are physically implemented.
+        Generate the cross-talk sign matrix for the Bell architecture,
+        encoding which phases and cross-talk elements are physically implemented
+        and their interaction signs.
 
         Returns
         -------
-        tuple[torch.Tensor, torch.Tensor]
-            A tuple containing ``(static_phases_mask, xtalk_mask)`` as boolean tensors.
+        torch.Tensor
+            A tensor of shape ``(n_phases, n_phases)`` with entries in ``{-1, 0, +1}``.
         """
-        N = self.n_modes
-
-        static_phases_mask = torch.ones((N, N - 1), dtype=torch.bool)
-        static_phases_mask[0, :] = False  # First layer acts only on even modes
-        static_phases_mask[0, ::2] = True
-        static_phases_mask[-1, :] = False  # Last layer acts only on odd modes
-        static_phases_mask[-1, 1::2] = True
-        static_phases_mask = static_phases_mask.reshape(-1)
-
-        xtalk_blocks = torch.ones((N, N - 1, N - 1), dtype=torch.bool)
-        xtalk_blocks[0, :, :] = False
-        xtalk_blocks[-1, :, :] = False
-        xtalk_blocks[0, ::2, ::2] = True
-        xtalk_blocks[-1, 1::2, 1::2] = True
-        xtalk_mask = torch.block_diag(*xtalk_blocks)
-
-        return static_phases_mask, xtalk_mask
+        return bell_xtalk_sign(self.n_modes, dtype=self.dtype)
 
     @property
     def n_mixing_layers(self) -> int:

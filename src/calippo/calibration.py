@@ -16,7 +16,7 @@
 #     - A low absolute delta is ineffective early in training, when loss is high and the model is exploring the solution space
 #     - A low delta is needed near the end of training, when loss is low, so the relative threshold scales with the loss
 # - Compute the sign cross-talk matrix computationally
-#     - cross-talk matrix valid for any N-mode photonic chips with Clements layout.
+#     - cross-talk matrix valid for any N-mode photonic chips with Clements or Bell layout.
 # - Check if model is properly reset after each restart
 # - Study cross-talk checking and fixing frequency
 #     - Observed large jumps in loss evolution when the cross-talk matrix is checked and fixed
@@ -38,12 +38,9 @@ import torch
 
 from calippo.tools import (
     amplitude_fidelity,
-    clements_xtalk_sign,
     make_real_border,
     sinkhorn,
 )
-
-_SIGN_CACHE: dict = {}
 
 
 @dataclass
@@ -69,20 +66,10 @@ class TrainingConfig:
     lr_scheduler_factor: float = 0.5
 
 
-def _xtalk_sign(model) -> torch.Tensor:
-    """Cross-talk sign pattern as a tensor living on the model's device (built once, reused every epoch)."""
-    key = (model.xtalk.device, model.xtalk.dtype)
-    sign = _SIGN_CACHE.get(key)
-    if sign is None:
-        sign = clements_xtalk_sign(model.n_modes, dtype=model.xtalk.dtype).to(model.xtalk.device)
-        _SIGN_CACHE[key] = sign
-    return sign
-
-
 def apply_constraints(model):
     # in-line updates
     with torch.no_grad():
-        model.xtalk.abs_().mul_(_xtalk_sign(model))
+        model.xtalk.abs_().mul_(model.xtalk_sign)
         if model.non_linear:  # for a linear model nl_factor is identically zero
             model.nl_factor.abs_()
 
@@ -257,7 +244,7 @@ class CrosstalkManager:
     @staticmethod
     def reset_anomalies(model, bad_diag_mask, bad_offdiag_mask, ref_diag):
         with torch.no_grad():
-            sign = _xtalk_sign(model)
+            sign = model.xtalk_sign
             model.xtalk[bad_offdiag_mask] = sign[bad_offdiag_mask] * CrosstalkManager.OFFDIAG_RESET * ref_diag
             model.xtalk.diagonal()[bad_diag_mask] = sign.diagonal()[bad_diag_mask] * ref_diag
             sp_mask = bad_diag_mask & model.static_phases_mask.bool()
@@ -597,7 +584,7 @@ def load_data(
 
 
 if __name__ == "__main__":
-    from calippo.model import Clements
+    from calippo.model import Bell, Clements
     from calippo.tools import get_device
 
     # Use the GPU if CUDA is available, otherwise fall back to the CPU
