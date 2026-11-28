@@ -29,8 +29,6 @@ import time
 from abc import ABC, abstractmethod
 
 import matplotlib.pyplot as plt
-import numpy as np
-import scipy as sp
 import torch
 
 from calippo.tools import get_device, make_remap
@@ -38,6 +36,7 @@ from calippo.tools import get_device, make_remap
 
 # Real dtype -> matching complex dtype
 _COMPLEX_OF = {torch.float32: torch.complex64, torch.float64: torch.complex128}
+
 
 class Mesh(torch.nn.Module, ABC):
     """
@@ -162,17 +161,53 @@ class Mesh(torch.nn.Module, ABC):
     def _compute_mixing_layer(self) -> torch.Tensor:
         pass
 
+    @abstractmethod
+    def _propagate(self, phases: torch.Tensor) -> torch.Tensor:
+        pass
+
     def _generate_phase_map(self) -> torch.Tensor | None:
         """Constant (n_phases, n_phases) matrix R such that ``phases_eff = phases @ R.T`` applies the architecture's
         external-phase remapping. None (default) means no remapping is needed."""
         return None
 
     def _build_mixing_structure(self) -> None:
-        """Hook: register any constant lookup buffers needed by ``_compute_mixing_layer`` / the forward pass."""
+        """Precompute constant lookup buffers ``_mix_const`` / ``_mix_index`` for the ``N`` column coupler patterns."""
+        N = self.n_modes
+        half_N = N // 2
 
-    def _forward_unitary(self, phases: torch.Tensor) -> torch.Tensor:
-        """Unitary from phases that already went through ``phase_map``. Subclasses may override with a fast path."""
-        return self.U_from_phases(phases)
+        pair_pat = torch.cat([torch.zeros(half_N, dtype=torch.long), torch.ones(half_N - 1, dtype=torch.long)])
+        pair_row = torch.cat([torch.arange(0, N, 2, dtype=torch.long), torch.arange(1, N - 1, 2, dtype=torch.long)])
+
+        pat = (torch.arange(half_N, dtype=torch.long).unsqueeze(1) * 2 + pair_pat.unsqueeze(0)).reshape(-1)
+        r = pair_row.repeat(half_N)
+
+        def flat(row: torch.Tensor, col: torch.Tensor) -> torch.Tensor:
+            return (pat * N + row) * N + col
+
+        mix_index = torch.cat([flat(r, r), flat(r + 1, r + 1), flat(r, r + 1), flat(r + 1, r)])
+        mix_const = torch.zeros(N, N, N, dtype=self.cdtype)
+        mix_const[1::2, 0, 0] = 1.0  # odd patterns leave the two edge modes untouched
+        mix_const[1::2, N - 1, N - 1] = 1.0
+
+        self.register_buffer("_mix_index", mix_index, persistent=False)
+        self.register_buffer("_mix_const", mix_const.reshape(-1), persistent=False)
+
+    def _compute_column_couplers(self) -> torch.Tensor:
+        """Build the ``N`` elementary directional coupler matrices of shape ``(n_modes, n_modes, n_modes)``."""
+        N = self.n_modes
+        sigma = (self.sigma if self.unbalanced_beam_splitters else self.sigma.detach()).to(dtype=self.dtype)
+
+        c = torch.cos(sigma)
+        s = torch.sin(sigma)
+        zeros = torch.zeros_like(c)
+        diag = torch.complex(c, zeros)
+        off = torch.complex(zeros, s)
+
+        vals = torch.cat([diag, diag, off, off])
+        mix_const = self._mix_const if self._mix_const.device == sigma.device else self._mix_const.to(sigma.device)
+        mix_index = self._mix_index if self._mix_index.device == sigma.device else self._mix_index.to(sigma.device)
+
+        return mix_const.index_copy(0, mix_index, vals).view(N, N, N)
 
     def _refresh_mixing_layer(self) -> None:
         """Bring ``self.M`` in sync with ``self.sigma`` for the forward pass, doing the work only when needed.
@@ -233,7 +268,7 @@ class Mesh(torch.nn.Module, ABC):
         # Input validation
         self._validate_calibration(calibration=calibration)
 
-        dtype= self.dtype
+        dtype = self.dtype
         device = self.device
 
         # Get static phases vector
@@ -407,9 +442,40 @@ class Mesh(torch.nn.Module, ABC):
         phases = self.static_phases + I2_eff @ self.xtalk.T
         return torch.remainder(phases, 2 * torch.pi)
 
-    @abstractmethod
     def U_from_phases(self, phases: torch.Tensor) -> torch.Tensor:
-        pass
+        """
+        Calculate the unitary matrix representation of the processor from the
+        provided optical phases. Supports single ``(n_phases,)`` or batched
+        ``(B, n_phases)`` inputs.
+
+        Parameters
+        ----------
+        phases : torch.Tensor
+            Tensor of optical phases in rad. Shape ``(n_phases,)`` or ``(B, n_phases)``.
+
+        Returns
+        -------
+        torch.Tensor
+            Complex unitary matrix resulting from propagation.
+            Shape ``(n_modes, n_modes)`` or ``(B, n_modes, n_modes)``.
+
+        Raises
+        ------
+        ValueError
+            If the last dimension of ``phases`` does not match ``self.n_phases``.
+        """
+        if phases.shape[-1] != self.n_phases:
+            raise ValueError(f"Dimension mismatch: expected {self.n_phases} elements, found {phases.shape[-1]}.")
+
+        is_1d = phases.ndim == 1
+        phases = phases.to(device=self.device, dtype=self.dtype)
+        if is_1d:
+            phases = phases.unsqueeze(0)
+        if self.phase_map is not None:
+            phases = phases @ self.phase_map.T
+
+        U = self._propagate(phases).contiguous()
+        return U.squeeze(0) if is_1d else U
 
     @staticmethod
     @torch.no_grad()
@@ -542,7 +608,7 @@ class Mesh(torch.nn.Module, ABC):
         if self.unbalanced_beam_splitters:
             self._refresh_mixing_layer()
 
-        U = torch.abs(self._forward_unitary(phases)).contiguous()
+        U = torch.abs(self._propagate(phases)).contiguous()
         return U
 
     def export_calibration(
@@ -616,356 +682,6 @@ class Mesh(torch.nn.Module, ABC):
             self._M_key = None
         print(f"Calibration loaded from {path}")
 
-
-@dataclasses.dataclass
-class MZIOp:
-    """
-    One batched MZI operation
-
-    Attributes
-    ----------
-    index : index of the MZI in the rectangular mesh (column-wise, MZI0 is the top-left one)
-    m, n  : column indices of the 2×2 block  (m = n-1)
-    theta : internal (splitting) phase, shape (B,)
-    phi   : external phase, shape (B,)
-    sigma    : splitting ratio of the beam splitters, shape (B,). Deafult is balanced operation, sigma = pi/4
-    """
-
-    index: int
-    m: int
-    n: int
-    theta: torch.Tensor
-    phi: torch.Tensor
-    sigma: torch.Tensor = torch.tensor(torch.pi / 4)
-
-    def __iter__(self):
-        return iter((self.m, self.n, self.theta, self.phi, self.sigma))
-
-    def __repr__(self):
-        return f"MZI {self.index}"
-
-
-class Clements(Mesh):
-    """
-    A photonic processor built according to the Clements rectangular mesh scheme
-    (Clements et al., Optica 3.12, 2016: 1460-1465).
-
-    Supports batched propagation and unitary decomposition with optional
-    non-linear thermal phase shifters and unbalanced beam splitters.
-
-    Parameters
-    ----------
-    n_modes : int
-        Number of optical modes (must be even).
-    calibration_file : str, optional
-        Path to a pickle/torch file containing hardware calibration data.
-        If None, a random calibration is generated.
-    non_linear : bool, optional
-        If True, models a quadratic-plus-quartic current-to-phase response.
-        Default is False.
-    unbalanced_beam_splitters : bool, optional
-        If True, allows individual MZI beam-splitter angles ``sigma`` to differ
-        from ``pi / 4`` and be learned during training. Default is False.
-    device : str or torch.device, optional
-        Compute device on which parameters and buffers are stored.
-    dtype : str or torch.dtype, optional
-        Real floating-point precision (``torch.float32`` or ``torch.float64``).
-        Default is ``torch.float64``.
-    """
-
-    def __init__(
-        self,
-        n_modes: int,
-        calibration_file: str | None = None,
-        non_linear: bool = False,
-        unbalanced_beam_splitters: bool = False,
-        device: str | torch.device | None = None,
-        dtype: str | torch.dtype = torch.float64,
-    ) -> None:
-        super().__init__(
-            n_modes=n_modes,
-            calibration_file=calibration_file,
-            non_linear=non_linear,
-            unbalanced_beam_splitters=unbalanced_beam_splitters,
-            device=device,
-            dtype=dtype,
-        )
-
-    def _generate_masks(self) -> tuple[torch.Tensor, torch.Tensor]:
-        """
-        Generate the boolean masks for the Clements architecture, specifying
-        which phases and cross-talk elements are physically implemented.
-
-        Returns
-        -------
-        tuple[torch.Tensor, torch.Tensor]
-            A tuple containing ``(static_phases_mask, xtalk_mask)`` as boolean tensors.
-        """
-        N, P = self.n_modes, self.n_phases
-        half_idx = P // 2
-
-        static_phases_mask = torch.ones(P, dtype=torch.bool)
-        static_phases_mask[half_idx : half_idx + N - 1] = False
-
-        cols = torch.cat([torch.full((N // 2 - col % 2,), col, dtype=torch.long) for col in range(N)])
-        modes = torch.cat([torch.arange(col % 2, N - 1, 2, dtype=torch.long) for col in range(N)])
-
-        layer = torch.cat([2 * cols + 1, 2 * cols])
-        mode = torch.cat([modes, modes])
-        is_internal = torch.cat([
-            torch.ones(half_idx, dtype=torch.bool),
-            torch.zeros(half_idx, dtype=torch.bool),
-        ])
-
-        victim_layer, aggressor_layer = layer[:, None], layer[None, :]
-        reach = (layer - 2 * (N - 1 - mode)).clamp(min=2)[:, None]
-
-        internal_victim = is_internal[:, None] & is_internal[None, :] & (victim_layer == aggressor_layer)
-        external_victim = (~is_internal[:, None]) & (reach <= aggressor_layer) & (aggressor_layer <= victim_layer)
-        xtalk_mask = (internal_victim | external_victim) & static_phases_mask[:, None] & static_phases_mask[None, :]
-
-        return static_phases_mask, xtalk_mask
-
-    def _bs_tensor(self, sigma: torch.Tensor) -> torch.Tensor:
-        """
-        Generate the non-balanced beam-splitter matrices modelled with angle ``sigma``.
-
-        BS(σ) = [[cos(σ), i*sin(σ)],
-                 [i*sin(σ), cos(σ)]]
-
-        Parameters
-        ----------
-        sigma : torch.Tensor
-            BS angular parameters of shape ``(n_phases // 2,)``.
-
-        Returns
-        -------
-        torch.Tensor
-            2x2 BS complex matrices of shape ``(n_phases // 2, 2, 2)``.
-        """
-        c = torch.cos(sigma)
-        s = torch.sin(sigma)
-        zeros = torch.zeros_like(c)
-        diag = torch.complex(c, zeros)
-        off = torch.complex(zeros, s)
-        return torch.stack([torch.stack([diag, off], dim=-1), torch.stack([off, diag], dim=-1)], dim=-2).to(
-            self.cdtype
-        )
-
-    @property
-    def n_mixing_layers(self) -> int:
-        return 2 * self.n_modes  # Number of mixing layers (EXCLUDING the phase blocks)
-
-    def _generate_phase_map(self) -> torch.Tensor:
-        """
-        Constant matrix ``R`` of shape ``(n_phases, n_phases)`` implementing the
-        external-phase remapping of the Clements mesh:
-        ``phases_eff = phases @ R.T``.
-        """
-        P, N = self.n_phases, self.n_modes
-        R = torch.eye(P, dtype=self.dtype)
-        offset = P // 2
-        delta = int(N // 2 - 1)
-        counter = 1
-        for ii in range(N // 2 + offset, N - 1 + offset):
-            for k in range(counter):
-                R[ii + (k + 1) * delta] += R[ii]
-            counter += 2
-        return R
-
-    def _build_mixing_structure(self) -> None:
-        """
-        Precompute constant lookup buffers used by ``_compute_mixing_layer`` and ``_propagate``:
-
-        - ``_mix_const`` / ``_mix_index``: flattened representation of the ``N`` unique
-          mixing-layer patterns and scatter indices for the beam-splitter entries.
-        - ``_phase_pos``: flat ``(layer * N + mode)`` position of each phase in the
-          stacked per-layer phase screens.
-        """
-        N, P = self.n_modes, self.n_phases
-        half_N = N // 2
-        n_layers = self.n_mixing_layers
-
-        # ---- beam-splitter -> (pattern, row) placement
-        pair_pat = torch.cat([torch.zeros(half_N, dtype=torch.long), torch.ones(half_N - 1, dtype=torch.long)])
-        pair_row = torch.cat([torch.arange(0, N, 2, dtype=torch.long), torch.arange(1, N - 1, 2, dtype=torch.long)])
-
-        pat = (torch.arange(half_N, dtype=torch.long).unsqueeze(1) * 2 + pair_pat.unsqueeze(0)).reshape(-1)
-        r = pair_row.repeat(half_N)
-
-        def flat(row: torch.Tensor, col: torch.Tensor) -> torch.Tensor:
-            return (pat * N + row) * N + col
-
-        mix_index = torch.cat([flat(r, r), flat(r + 1, r + 1), flat(r, r + 1), flat(r + 1, r)])
-        mix_const = torch.zeros(N, N, N, dtype=self.cdtype)
-        mix_const[1::2, 0, 0] = 1.0  # odd patterns leave the two edge modes untouched
-        mix_const[1::2, N - 1, N - 1] = 1.0
-
-        # ---- phase -> (layer, mode) placement
-        idx_v1 = list(range(0, N, 2))
-        idx_v2 = list(range(1, N - 1, 2))
-        layer_specs = [(False, idx_v1), (True, idx_v1), (False, idx_v2), (True, idx_v2)]
-        phase_pos = torch.full((P,), -1, dtype=torch.long)
-        int_ptr, ext_ptr = 0, P // 2
-        for ii in range(n_layers):
-            is_internal, modes = layer_specs[ii % 4]
-            ptr = int_ptr if is_internal else ext_ptr
-            for k, mode in enumerate(modes):
-                phase_pos[ptr + k] = ii * N + mode
-            if is_internal:
-                int_ptr += len(modes)
-            else:
-                ext_ptr += len(modes)
-        if (phase_pos < 0).any():
-            raise RuntimeError("Phase placement does not cover all phases: unsupported number of modes.")
-
-        self.register_buffer("_mix_index", mix_index, persistent=False)
-        self.register_buffer("_mix_const", mix_const.reshape(-1), persistent=False)
-        self.register_buffer("_phase_pos", phase_pos, persistent=False)
-
-    def _compute_mixing_layer(self) -> torch.Tensor:
-        """
-        Generate the static mixing layers (directional couplers) for the Clements
-        architecture using precomputed scatter indices. Phase shift layers are excluded.
-
-        Returns
-        -------
-        torch.Tensor
-            Tensor of mixing matrices ``M`` of shape ``(2 * n_modes, n_modes, n_modes)``.
-        """
-        N = self.n_modes
-        sigma = (self.sigma if self.unbalanced_beam_splitters else self.sigma.detach()).to(dtype=self.dtype)
-
-        c = torch.cos(sigma)
-        s = torch.sin(sigma)
-        zeros = torch.zeros_like(c)
-        diag = torch.complex(c, zeros)
-        off = torch.complex(zeros, s)
-
-        vals = torch.cat([diag, diag, off, off])
-        mix_const = self._mix_const if self._mix_const.device == sigma.device else self._mix_const.to(sigma.device)
-        mix_index = self._mix_index if self._mix_index.device == sigma.device else self._mix_index.to(sigma.device)
-
-        M_pat = mix_const.index_copy(0, mix_index, vals).view(N, N, N)
-        # Each MZI uses the same splitting matrix twice; expand avoids duplicating storage.
-        return M_pat.unsqueeze(1).expand(N, 2, N, N).reshape(2 * N, N, N)
-
-    def U_from_phases(self, phases: torch.Tensor) -> torch.Tensor:
-        """
-        Calculate the unitary matrix representation of the processor from the
-        provided optical phases.
-
-        Phases are split into internal (``0`` to ``n_phases // 2 - 1``) and
-        external (``n_phases // 2`` to ``n_phases - 1``) and applied alternately
-        across even (V1) and odd (V2) mode layers.
-
-        Parameters
-        ----------
-        phases : torch.Tensor
-            Tensor of optical phases in rad. Shape ``(n_phases,)`` or ``(B, n_phases)``.
-
-        Returns
-        -------
-        torch.Tensor
-            Complex unitary matrix resulting from propagation.
-            Shape ``(n_modes, n_modes)`` or ``(B, n_modes, n_modes)``.
-
-        Raises
-        ------
-        ValueError
-            If the last dimension of ``phases`` does not match ``self.n_phases``.
-        """
-        if phases.shape[-1] != self.n_phases:
-            raise ValueError(f"Dimension mismatch: expected {self.n_phases} elements, found {phases.shape[-1]}.")
-
-        is_1d = phases.ndim == 1
-        phases = phases.to(device=self.device, dtype=self.dtype)
-        if is_1d:
-            phases = phases.unsqueeze(0)
-
-        U = self._propagate(phases @ self.phase_map.T).contiguous()
-        return U.squeeze(0) if is_1d else U
-
-    def _forward_unitary(self, phases: torch.Tensor) -> torch.Tensor:
-        # ``phases`` already went through the phase map (folded into the cross-talk matrix by Mesh.forward)
-        return self._propagate(phases)
-
-    def _propagate(self, phases: torch.Tensor) -> torch.Tensor:
-        """
-        Propagate light through the mesh given remapped phases of shape ``(B, n_phases)``,
-        returning a ``(B, N, N)`` view.
-
-        All ``2 * N`` phase screens are built in a single vectorized step, and the batch
-        dimension is folded into the columns of ``U`` of shape ``(N, B, N)`` so each
-        layer reduces to an elementwise row scaling followed by a single ``(N, N) @ (N, B*N)``
-        GEMM.
-        """
-        B = phases.shape[0]
-        N, L = self.n_modes, self.n_mixing_layers
-
-        E = torch.complex(torch.cos(phases), torch.sin(phases))
-        screens = torch.ones(L * N, B, dtype=self.cdtype, device=phases.device)
-        screens = screens.index_copy(0, self._phase_pos, E.T).view(L, N, B)
-
-        screens = screens.unbind(0)
-        # Every pair of consecutive mixing layers shares the same matrix M[2*p] == M[2*p + 1]
-        Ms = self.M[::2].unbind(0)
-
-        # First layer acts on the identity: (M_0 @ diag(d_0))[i, j] = M_0[i, j] * d_0[j]
-        d0 = screens[0].T.contiguous()
-        U = Ms[0].unsqueeze(1) * d0.unsqueeze(0)
-        for l in range(1, L):
-            U = U * screens[l].unsqueeze(2)
-            U = torch.mm(Ms[l >> 1], U.reshape(N, B * N)).view(N, B, N)
-        return U.permute(1, 0, 2)
-
-    def phases_from_U(
-        self, U_target: torch.Tensor, target_infidelity: float = 1e-6, verbose: bool = False, **kwargs
-    ) -> torch.Tensor:
-        """
-        Decompose a target unitary matrix into the phases of the Clements mesh.
-
-        Parameters
-        ----------
-        U_target : torch.Tensor
-            Target unitary matrix. Shape ``(n_modes, n_modes)`` or ``(B, n_modes, n_modes)``.
-        target_infidelity : float, optional
-            Tolerance for the unitarity check during decomposition. Default is ``1e-6``.
-        verbose : bool, optional
-            If True, prints decomposition progress and reachability diagnostics.
-            Default is False.
-
-        Returns
-        -------
-        torch.Tensor
-            Tensor of phases in ``[0, 2π)`` matching the mesh configuration.
-            Shape ``(n_phases,)`` or ``(B, n_phases)``.
-        """
-        is_2d = U_target.ndim == 2
-        if is_2d:
-            U_target = U_target.unsqueeze(0)
-
-        _, Tlist = self.decompose(U=U_target, tol=target_infidelity, verbose=verbose)
-
-        th = torch.stack([t.theta for t in Tlist], dim=1)
-        ph = torch.stack([t.phi for t in Tlist], dim=1)
-        phases = torch.cat([th, ph], dim=1)
-
-        # Remapping redundant external phases (excluding the first n_modes / 2, not involved in any MZI ring)
-        idx_start = self.n_modes // 2
-        idx_end = self.n_modes - 1
-        offset = self.n_phases // 2
-        delta = int(self.n_modes // 2 - 1)
-        counter = 1
-
-        for ii in range(idx_start + offset, idx_end + offset):
-            for k in range(counter):
-                phases[:, ii + (k + 1) * delta] -= phases[:, ii]
-            counter += 2
-
-        phases.remainder_(2 * torch.pi)
-        return phases.squeeze(0) if is_2d else phases
-
     @staticmethod
     def _mzi_2x2(
         theta: torch.Tensor,
@@ -1036,7 +752,7 @@ class Clements(Mesh):
         """
         B = theta.shape[0]
         dtype = _COMPLEX_OF[theta.dtype]
-        t00, t01, t10, t11 = Clements._mzi_2x2(theta, phi, sigma)
+        t00, t01, t10, t11 = Mesh._mzi_2x2(theta, phi, sigma)
 
         T = torch.zeros((B, N, N), dtype=dtype, device=theta.device)
         T.diagonal(dim1=-2, dim2=-1).fill_(1.0)
@@ -1080,7 +796,7 @@ class Clements(Mesh):
         """
         B = theta.shape[0]
         dtype = _COMPLEX_OF[theta.dtype]
-        t00, t01, t10, t11 = Clements._mzi_2x2(theta, phi, sigma)
+        t00, t01, t10, t11 = Mesh._mzi_2x2(theta, phi, sigma)
 
         T_dag = torch.zeros((B, N, N), dtype=dtype, device=theta.device)
         T_dag.diagonal(dim1=-2, dim2=-1).fill_(1.0)
@@ -1360,6 +1076,257 @@ class Clements(Mesh):
 
         return W, sorted(right_ops, key=lambda x: x.index)
 
+    def _clements_phases_from_U(
+        self,
+        U_target: torch.Tensor,
+        target_infidelity: float = 1e-6,
+        verbose: bool = False,
+    ) -> torch.Tensor:
+        """Compute canonical Clements phases in ``[0, 2π)`` from a target unitary matrix."""
+        is_2d = U_target.ndim == 2
+        if is_2d:
+            U_target = U_target.unsqueeze(0)
+
+        _, Tlist = self.decompose(U=U_target, tol=target_infidelity, verbose=verbose)
+
+        th = torch.stack([t.theta for t in Tlist], dim=1)
+        ph = torch.stack([t.phi for t in Tlist], dim=1)
+        phases = torch.cat([th, ph], dim=1)
+
+        # Remapping redundant external phases (excluding the first n_modes / 2, not involved in any MZI ring)
+        idx_start = self.n_modes // 2
+        idx_end = self.n_modes - 1
+        offset = self.n_phases // 2
+        delta = int(self.n_modes // 2 - 1)
+        counter = 1
+
+        for ii in range(idx_start + offset, idx_end + offset):
+            for k in range(counter):
+                phases[:, ii + (k + 1) * delta] -= phases[:, ii]
+            counter += 2
+
+        phases.remainder_(2 * torch.pi)
+        return phases.squeeze(0) if is_2d else phases
+
+
+@dataclasses.dataclass
+class MZIOp:
+    """
+    One batched MZI operation
+
+    Attributes
+    ----------
+    index : index of the MZI in the rectangular mesh (column-wise, MZI0 is the top-left one)
+    m, n  : column indices of the 2×2 block  (m = n-1)
+    theta : internal (splitting) phase, shape (B,)
+    phi   : external phase, shape (B,)
+    sigma    : splitting ratio of the beam splitters, shape (B,). Deafult is balanced operation, sigma = pi/4
+    """
+
+    index: int
+    m: int
+    n: int
+    theta: torch.Tensor
+    phi: torch.Tensor
+    sigma: torch.Tensor = torch.tensor(torch.pi / 4)
+
+    def __iter__(self):
+        return iter((self.m, self.n, self.theta, self.phi, self.sigma))
+
+    def __repr__(self):
+        return f"MZI {self.index}"
+
+
+class Clements(Mesh):
+    """
+    A photonic processor built according to the Clements rectangular mesh scheme
+    (Clements et al., Optica 3.12, 2016: 1460-1465).
+
+    Supports batched propagation and unitary decomposition with optional
+    non-linear thermal phase shifters and unbalanced beam splitters.
+
+    Parameters
+    ----------
+    n_modes : int
+        Number of optical modes (must be even).
+    calibration_file : str, optional
+        Path to a pickle/torch file containing hardware calibration data.
+        If None, a random calibration is generated.
+    non_linear : bool, optional
+        If True, models a quadratic-plus-quartic current-to-phase response.
+        Default is False.
+    unbalanced_beam_splitters : bool, optional
+        If True, allows individual MZI beam-splitter angles ``sigma`` to differ
+        from ``pi / 4`` and be learned during training. Default is False.
+    device : str or torch.device, optional
+        Compute device on which parameters and buffers are stored.
+    dtype : str or torch.dtype, optional
+        Real floating-point precision (``torch.float32`` or ``torch.float64``).
+        Default is ``torch.float64``.
+    """
+
+    def _generate_masks(self) -> tuple[torch.Tensor, torch.Tensor]:
+        """
+        Generate the boolean masks for the Clements architecture, specifying
+        which phases and cross-talk elements are physically implemented.
+
+        Returns
+        -------
+        tuple[torch.Tensor, torch.Tensor]
+            A tuple containing ``(static_phases_mask, xtalk_mask)`` as boolean tensors.
+        """
+        N, P = self.n_modes, self.n_phases
+        half_idx = P // 2
+
+        static_phases_mask = torch.ones(P, dtype=torch.bool)
+        static_phases_mask[half_idx : half_idx + N - 1] = False
+
+        cols = torch.cat([torch.full((N // 2 - col % 2,), col, dtype=torch.long) for col in range(N)])
+        modes = torch.cat([torch.arange(col % 2, N - 1, 2, dtype=torch.long) for col in range(N)])
+
+        layer = torch.cat([2 * cols + 1, 2 * cols])
+        mode = torch.cat([modes, modes])
+        is_internal = torch.cat([
+            torch.ones(half_idx, dtype=torch.bool),
+            torch.zeros(half_idx, dtype=torch.bool),
+        ])
+
+        victim_layer, aggressor_layer = layer[:, None], layer[None, :]
+        reach = (layer - 2 * (N - 1 - mode)).clamp(min=2)[:, None]
+
+        internal_victim = is_internal[:, None] & is_internal[None, :] & (victim_layer == aggressor_layer)
+        external_victim = (~is_internal[:, None]) & (reach <= aggressor_layer) & (aggressor_layer <= victim_layer)
+        xtalk_mask = (internal_victim | external_victim) & static_phases_mask[:, None] & static_phases_mask[None, :]
+
+        return static_phases_mask, xtalk_mask
+
+    @property
+    def n_mixing_layers(self) -> int:
+        return 2 * self.n_modes  # Number of mixing layers (EXCLUDING the phase blocks)
+
+    def _generate_phase_map(self) -> torch.Tensor:
+        """
+        Constant matrix ``R`` of shape ``(n_phases, n_phases)`` implementing the
+        external-phase remapping of the Clements mesh:
+        ``phases_eff = phases @ R.T``.
+        """
+        P, N = self.n_phases, self.n_modes
+        R = torch.eye(P, dtype=self.dtype)
+        offset = P // 2
+        delta = int(N // 2 - 1)
+        counter = 1
+        for ii in range(N // 2 + offset, N - 1 + offset):
+            for k in range(counter):
+                R[ii + (k + 1) * delta] += R[ii]
+            counter += 2
+        return R
+
+    def _build_mixing_structure(self) -> None:
+        """
+        Precompute constant lookup buffers used by ``_compute_mixing_layer`` and ``_propagate``:
+
+        - ``_mix_const`` / ``_mix_index`` (via ``super()``): flattened representation of the ``N`` unique
+          mixing-layer patterns and scatter indices for the beam-splitter entries.
+        - ``_phase_pos``: flat ``(layer * N + mode)`` position of each phase in the
+          stacked per-layer phase screens.
+        """
+        super()._build_mixing_structure()
+
+        N, P = self.n_modes, self.n_phases
+        n_layers = self.n_mixing_layers
+
+        # ---- phase -> (layer, mode) placement
+        idx_v1 = list(range(0, N, 2))
+        idx_v2 = list(range(1, N - 1, 2))
+        layer_specs = [(False, idx_v1), (True, idx_v1), (False, idx_v2), (True, idx_v2)]
+        phase_pos = torch.full((P,), -1, dtype=torch.long)
+        int_ptr, ext_ptr = 0, P // 2
+        for ii in range(n_layers):
+            is_internal, modes = layer_specs[ii % 4]
+            ptr = int_ptr if is_internal else ext_ptr
+            for k, mode in enumerate(modes):
+                phase_pos[ptr + k] = ii * N + mode
+            if is_internal:
+                int_ptr += len(modes)
+            else:
+                ext_ptr += len(modes)
+        if (phase_pos < 0).any():
+            raise RuntimeError("Phase placement does not cover all phases: unsupported number of modes.")
+
+        self.register_buffer("_phase_pos", phase_pos, persistent=False)
+
+    def _compute_mixing_layer(self) -> torch.Tensor:
+        """
+        Generate the static mixing layers (directional couplers) for the Clements
+        architecture using precomputed scatter indices. Phase shift layers are excluded.
+
+        Returns
+        -------
+        torch.Tensor
+            Tensor of mixing matrices ``M`` of shape ``(2 * n_modes, n_modes, n_modes)``.
+        """
+        N = self.n_modes
+        M_pat = self._compute_column_couplers()
+        # Each MZI uses the same splitting matrix twice; expand avoids duplicating storage.
+        return M_pat.unsqueeze(1).expand(N, 2, N, N).reshape(2 * N, N, N)
+
+    def _propagate(self, phases: torch.Tensor) -> torch.Tensor:
+        """
+        Propagate light through the mesh given remapped phases of shape ``(B, n_phases)``,
+        returning a ``(B, N, N)`` view.
+
+        All ``2 * N`` phase screens are built in a single vectorized step, and the batch
+        dimension is folded into the columns of ``U`` of shape ``(N, B, N)`` so each
+        layer reduces to an elementwise row scaling followed by a single ``(N, N) @ (N, B*N)``
+        GEMM.
+        """
+        B = phases.shape[0]
+        N, L = self.n_modes, self.n_mixing_layers
+
+        E = torch.complex(torch.cos(phases), torch.sin(phases))
+        screens = torch.ones(L * N, B, dtype=self.cdtype, device=phases.device)
+        screens = screens.index_copy(0, self._phase_pos, E.T).view(L, N, B)
+
+        screens = screens.unbind(0)
+        # Every pair of consecutive mixing layers shares the same matrix M[2*p] == M[2*p + 1]
+        Ms = self.M[::2].unbind(0)
+
+        # First layer acts on the identity: (M_0 @ diag(d_0))[i, j] = M_0[i, j] * d_0[j]
+        d0 = screens[0].T.contiguous()
+        U = Ms[0].unsqueeze(1) * d0.unsqueeze(0)
+        for l in range(1, L):
+            U = U * screens[l].unsqueeze(2)
+            U = torch.mm(Ms[l >> 1], U.reshape(N, B * N)).view(N, B, N)
+        return U.permute(1, 0, 2)
+
+    def phases_from_U(
+        self, U_target: torch.Tensor, target_infidelity: float = 1e-6, verbose: bool = False, **kwargs
+    ) -> torch.Tensor:
+        """
+        Decompose a target unitary matrix into the phases of the Clements mesh.
+
+        Parameters
+        ----------
+        U_target : torch.Tensor
+            Target unitary matrix. Shape ``(n_modes, n_modes)`` or ``(B, n_modes, n_modes)``.
+        target_infidelity : float, optional
+            Tolerance for the unitarity check during decomposition. Default is ``1e-6``.
+        verbose : bool, optional
+            If True, prints decomposition progress and reachability diagnostics.
+            Default is False.
+
+        Returns
+        -------
+        torch.Tensor
+            Tensor of phases in ``[0, 2π)`` matching the mesh configuration.
+            Shape ``(n_phases,)`` or ``(B, n_phases)``.
+        """
+        return self._clements_phases_from_U(
+            U_target=U_target,
+            target_infidelity=target_infidelity,
+            verbose=verbose,
+        )
+
 
 class Bell(Mesh):
     """
@@ -1388,30 +1355,6 @@ class Bell(Mesh):
         Real floating-point precision (``torch.float32`` or ``torch.float64``).
         Default is ``torch.float64``.
     """
-
-    _mzi_2x2 = staticmethod(Clements._mzi_2x2)
-    _phases_null_right = staticmethod(Clements._phases_null_right)
-    _phases_null_left = staticmethod(Clements._phases_null_left)
-    _push_left_to_right = staticmethod(Clements._push_left_to_right)
-    decompose = Clements.decompose
-
-    def __init__(
-        self,
-        n_modes: int,
-        calibration_file: str | None = None,
-        non_linear: bool = False,
-        unbalanced_beam_splitters: bool = False,
-        device: str | torch.device | None = None,
-        dtype: str | torch.dtype = torch.float64,
-    ) -> None:
-        super().__init__(
-            n_modes=n_modes,
-            calibration_file=calibration_file,
-            non_linear=non_linear,
-            unbalanced_beam_splitters=unbalanced_beam_splitters,
-            device=device,
-            dtype=dtype,
-        )
 
     def _generate_masks(self) -> tuple[torch.Tensor, torch.Tensor]:
         """
@@ -1450,32 +1393,14 @@ class Bell(Mesh):
         Precompute constant lookup buffers used by ``_compute_mixing_layer`` and
         ``phases_from_U``:
 
-        - ``_mix_const`` / ``_mix_index``: flattened representation of the ``N`` column
+        - ``_mix_const`` / ``_mix_index`` (via ``super()``): flattened representation of the ``N`` column
           coupler patterns and scatter indices for the beam-splitter entries.
         - ``_remap_matrix``: constant ``(n_phases, n_phases)`` matrix ``A`` mapping
           Clements phases ``phases_C`` to Bell phases ``phases_B = phases_C @ A.T``.
         """
-        N = self.n_modes
-        half_N = N // 2
+        super()._build_mixing_structure()
 
-        pair_pat = torch.cat([torch.zeros(half_N, dtype=torch.long), torch.ones(half_N - 1, dtype=torch.long)])
-        pair_row = torch.cat([torch.arange(0, N, 2, dtype=torch.long), torch.arange(1, N - 1, 2, dtype=torch.long)])
-
-        pat = (torch.arange(half_N, dtype=torch.long).unsqueeze(1) * 2 + pair_pat.unsqueeze(0)).reshape(-1)
-        r = pair_row.repeat(half_N)
-
-        def flat(row: torch.Tensor, col: torch.Tensor) -> torch.Tensor:
-            return (pat * N + row) * N + col
-
-        mix_index = torch.cat([flat(r, r), flat(r + 1, r + 1), flat(r, r + 1), flat(r + 1, r)])
-        mix_const = torch.zeros(N, N, N, dtype=self.cdtype)
-        mix_const[1::2, 0, 0] = 1.0  # odd patterns leave the two edge modes untouched
-        mix_const[1::2, N - 1, N - 1] = 1.0
-
-        remap_matrix = torch.as_tensor(make_remap(N), dtype=self.dtype)
-
-        self.register_buffer("_mix_index", mix_index, persistent=False)
-        self.register_buffer("_mix_const", mix_const.reshape(-1), persistent=False)
+        remap_matrix = torch.as_tensor(make_remap(self.n_modes), dtype=self.dtype)
         self.register_buffer("_remap_matrix", remap_matrix, persistent=False)
 
     def _compute_mixing_layer(self) -> torch.Tensor:
@@ -1497,60 +1422,8 @@ class Bell(Mesh):
         torch.Tensor
             Tensor of mixing matrices ``M`` of shape ``(n_modes + 1, n_modes, n_modes)``.
         """
-        N = self.n_modes
-        sigma = (self.sigma if self.unbalanced_beam_splitters else self.sigma.detach()).to(dtype=self.dtype)
-
-        c = torch.cos(sigma)
-        s = torch.sin(sigma)
-        zeros = torch.zeros_like(c)
-        diag = torch.complex(c, zeros)
-        off = torch.complex(zeros, s)
-
-        vals = torch.cat([diag, diag, off, off])
-        mix_const = self._mix_const if self._mix_const.device == sigma.device else self._mix_const.to(sigma.device)
-        mix_index = self._mix_index if self._mix_index.device == sigma.device else self._mix_index.to(sigma.device)
-
-        C = mix_const.index_copy(0, mix_index, vals).view(N, N, N)
+        C = self._compute_column_couplers()
         return torch.cat([C[:1], torch.bmm(C[1:], C[:-1]), C[-1:]], dim=0)
-
-    def U_from_phases(self, phases: torch.Tensor) -> torch.Tensor:
-        """
-        Calculate the unitary matrix representation of the processor from the
-        provided optical phases.
-
-        Only ``n_modes - 1`` phases per layer are considered; this is sufficiently
-        general because it defines the unitary apart from a global phase term.
-        Supports single ``(n_phases,)`` or batched ``(B, n_phases)`` inputs.
-
-        Parameters
-        ----------
-        phases : torch.Tensor
-            Tensor of optical phases in rad. Shape ``(n_phases,)`` or ``(B, n_phases)``.
-
-        Returns
-        -------
-        torch.Tensor
-            Complex unitary matrix resulting from propagation.
-            Shape ``(n_modes, n_modes)`` or ``(B, n_modes, n_modes)``.
-
-        Raises
-        ------
-        ValueError
-            If the last dimension of ``phases`` does not match ``self.n_phases``.
-        """
-        if phases.shape[-1] != self.n_phases:
-            raise ValueError(f"Dimension mismatch: expected {self.n_phases} elements, found {phases.shape[-1]}.")
-
-        is_1d = phases.ndim == 1
-        phases = phases.to(device=self.device, dtype=self.dtype)
-        if is_1d:
-            phases = phases.unsqueeze(0)
-
-        U = self._propagate(phases).contiguous()
-        return U.squeeze(0) if is_1d else U
-
-    def _forward_unitary(self, phases: torch.Tensor) -> torch.Tensor:
-        return self._propagate(phases)
 
     def _propagate(self, phases: torch.Tensor) -> torch.Tensor:
         """
@@ -1612,8 +1485,7 @@ class Bell(Mesh):
             Tensor of phases in ``[0, 2π)`` matching the Bell mesh configuration.
             Shape ``(n_phases,)`` or ``(B, n_phases)``.
         """
-        phases_c = Clements.phases_from_U(
-            self,
+        phases_c = self._clements_phases_from_U(
             U_target=U_target,
             target_infidelity=target_infidelity,
             verbose=verbose,

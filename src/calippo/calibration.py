@@ -615,7 +615,7 @@ if __name__ == "__main__":
         device=device,
     )
     cfg = TrainingConfig()
-    datapath = "20261117_PIC6810.pkl"
+    datapath = "../../data/clements_6modes_chromium_vienna/20261117_PIC6810.pkl"
 
     # Data Loading
     train_bundle, test_bundle = load_data(
