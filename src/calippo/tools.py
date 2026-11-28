@@ -300,7 +300,7 @@ def clements_xtalk_sign(n_modes: int, dtype: torch.dtype = torch.int8) -> torch.
         If ``n_modes`` is less than 2 or is not an even integer.
     """
     if n_modes < 2 or n_modes % 2 != 0:
-        raise ValueError("n_modes must be an even integer >= 2, got {n_modes!r}.")
+        raise ValueError(f"n_modes must be an even integer >= 2, got {n_modes!r}.")
 
     # The first two columns of external phase shifters (N - 1 shifters in total) only set the phases of the input
     # modes: they do not affect the measured intensities, so they are not part of the cross-talk model.
@@ -356,7 +356,7 @@ def make_remap(n_modes: int) -> np.ndarray:
         If ``n_modes`` is less than 2 or is not an even integer.
     """
     if n_modes < 2 or n_modes % 2 != 0:
-        raise ValueError("n_modes must be an even integer >= 2")
+        raise ValueError(f"n_modes must be an even integer >= 2, got {n_modes!r}.")
 
     N = n_modes * (n_modes - 1)
     remap = np.zeros((N, N), dtype=int)
