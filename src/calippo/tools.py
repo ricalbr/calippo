@@ -334,6 +334,55 @@ def clements_xtalk_sign(n_modes: int, dtype: torch.dtype = torch.int8) -> torch.
 
     return (interacts * sign).to(dtype)
 
+def bell_xtalk_sign(n_modes: int, dtype: torch.dtype = torch.int8) -> torch.Tensor:
+    """
+    Sign matrix of the thermal cross-talk of a Bell mesh with ``n_modes`` modes.
+
+    Phase shifters are arranged in ``n_modes`` columns (layers), each acting on the
+    top ``n_modes - 1`` waveguides while waveguide ``n_modes - 1`` serves as the
+    unheated phase reference. Interactions occur within the same layer between
+    implemented shifters, and the sign is ``+1`` when the aggressor is closer to
+    the victim waveguide than to the bottom reference waveguide (``2 * m_a <= m_v + N - 1``),
+    and ``-1`` otherwise.
+    
+    Parameters
+    ----------
+    n_modes : int
+        Number of optical modes (>= 2).
+    dtype : torch.dtype, optional
+        Output dtype. Default is torch.int8; use torch.float64/torch.float32 to multiply directly with the model parameters.
+
+    Returns
+    -------
+    torch.Tensor, shape (n_modes * (n_modes - 1), n_modes * (n_modes - 1))
+        The sign matrix, with the phase ordering of ``bell_shifters``.
+    
+    Raises:
+    -------
+    ValueError
+        If ``n_modes`` is less than 2 or is not an even integer.
+    """
+    if n_modes < 2 or n_modes % 2 != 0:
+        raise ValueError(f"n_modes must be an even integer >= 2, got {n_modes!r}.")
+
+    N = n_modes
+    layer = torch.arange(N).repeat_interleave(N - 1)
+    mode = torch.arange(N - 1).repeat(N)
+
+    used = torch.ones((N, N - 1), dtype=torch.bool)
+    used[0, 1::2] = False
+    used[-1, ::2] = False
+    used = used.reshape(-1)
+
+    victim_layer, aggressor_layer = layer[:, None], layer[None, :]
+    victim_mode, aggressor_mode = mode[:, None], mode[None, :]
+
+    interacts = (victim_layer == aggressor_layer) & used[:, None] & used[None, :]
+    closer_to_victim = 2 * aggressor_mode <= victim_mode + (N - 1)
+    sign = torch.where(closer_to_victim, 1, -1)
+
+    return (interacts * sign).to(dtype)
+
 def make_remap(n_modes: int) -> np.ndarray:
     """
     Generate the remapping matrix for the Clements -> Bell/Walmsley

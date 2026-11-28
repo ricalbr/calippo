@@ -109,6 +109,7 @@ class Mesh(torch.nn.Module, ABC):
         self._M_key = None  # cache key of the last mixing-layer build (see _refresh_mixing_layer)
 
         # Populates xtalk, static phases, nl_factor, and beam splitters angle
+        self.calibration_file = calibration_file
         if calibration_file is not None:
             sp, xt, nl, sigma = self.read_calibration(calibration_file)
         else:
@@ -131,7 +132,7 @@ class Mesh(torch.nn.Module, ABC):
         rows = [
             ("  Modes", self.n_modes),
             ("  Phases", f"{self.n_phases} tunable, {self.n_used_phases} used"),
-            ("  Calibration", "none" or self.calibration_file),
+            ("  Calibration", self.calibration_file or "none"),
             ("  Unbalanced BS", on(self.unbalanced_beam_splitters)),
             ("  Non-linear", on(self.non_linear)),
             ("  Device", f"{self.device}"),
