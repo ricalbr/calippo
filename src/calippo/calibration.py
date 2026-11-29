@@ -584,7 +584,7 @@ def load_data(
 
 
 if __name__ == "__main__":
-    from calippo.model import Bell, Clements
+    from calippo.models import Bell, Clements
     from calippo.tools import get_device
 
     # Use the GPU if CUDA is available, otherwise fall back to the CPU

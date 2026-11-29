@@ -1,8 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-Created on Wed Feb  3 23:05:56 2026
-
 @author: Francesco Ceccarelli
 
 Control module for Universal Photonic Processors (UPP).
@@ -26,7 +24,7 @@ from fastruments.LfiberSwtich import FiberSwitch
 from fastruments.Qontrol import Q8iv
 from fastruments.SantecOPM150 import OPM150
 
-from calippo.model import Bell, Clements
+from calippo.models import Bell, Clements
 
 # UPP imports
 from calippo.tools import sinkhorn
