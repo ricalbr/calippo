@@ -37,7 +37,7 @@ class Bell(Mesh):
         Number of optical modes (must be even).
     calibration_file : str, optional
         Path to a pickle/torch file containing hardware calibration data.
-        If None, a random calibration is generated.
+        If None, an ideal calibration is generated.
     non_linear : bool, optional
         If True, models a quadratic-plus-quartic current-to-phase response.
         Default is False.
@@ -298,8 +298,11 @@ class Bell(Mesh):
 
 if __name__ == "__main__":
 
+    import pathlib
     import time
     import traceback
+
+    import matplotlib.pyplot as plt
 
     from calippo.tools import fidelity, get_haar_unitary, make_real_border
 
@@ -310,9 +313,16 @@ if __name__ == "__main__":
         batch_size = 1000
         dtype = torch.float32
         plot = True
+        cal_file = pathlib.Path(__file__).resolve().parents[3] / f"data/synthetic_calibrations/bell_{n}modes_random_cal.pkl"
 
         # Initialize the processor activating the non-linear model
-        processor = Bell(n_modes=n, non_linear=True, unbalanced_beam_splitters=True, dtype=dtype)
+        processor = Bell(
+            n_modes=n,
+            calibration_file=str(cal_file),
+            non_linear=True,
+            unbalanced_beam_splitters=True,
+            dtype=dtype,
+        )
 
         # Generate a batch of Haar random unitaries (and make them "real-bordered")
         u_target_raw = get_haar_unitary(n, batch_size, dtype=dtype)

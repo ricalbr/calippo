@@ -594,16 +594,25 @@ if __name__ == "__main__":
     else:
         print(f"Using device: {device}")
 
+    # Paths
+    root_dir = pathlib.Path(__file__).resolve().parents[2]
+    data_dir = root_dir / "data" / "synthetic_datasets"
+    cal_dir = root_dir / "data" / "synthetic_calibrations"
+
+    n_modes = 6
+    arch = "bell"  # "bell" or "clements"
+    datapath = data_dir / f"{arch}_{n_modes}modes_random_data.pkl"
+
     # Setup
-    processor = Clements(
-        n_modes=6,
-        non_linear=False,
+    mesh_cls = Bell if arch == "bell" else Clements
+    processor = mesh_cls(
+        n_modes=n_modes,
+        non_linear=True,
         unbalanced_beam_splitters=True,
         device=device,
-        dtype=torch.float32
+        dtype=torch.float32,
     )
     cfg = TrainingConfig()
-    datapath = "../../data/clements_6modes_chromium_vienna/20261117_PIC6810.pkl"
 
     # Data Loading
     train_bundle, test_bundle = load_data(
@@ -620,10 +629,11 @@ if __name__ == "__main__":
     except KeyboardInterrupt:
         print("Ctrl-C program interrupted.\n")
 
-    # Export best model weights
-    val = f"{pipeline.best_overall_fidelity:.4f}".replace('.', '_')
-    processor.export_calibration(f"{str(datapath).split('_')[0]}_F{val}.pkl", state_dict=pipeline.best_weights)
+    # Export best model weights into data/synthetic_calibrations/
+    val = f"{pipeline.best_overall_fidelity:.4f}".replace(".", "_")
+    prefix = datapath.stem.replace("_random_data", "")  # e.g. "bell_6modes"
+    cal_out_path = cal_dir / f"{prefix}_calibrated_F{val}.pkl"
+    processor.export_calibration(cal_out_path, state_dict=pipeline.best_weights)
 
     # Plot training results
     pipeline.plot_training_results(save_path="train_results.png")
-    # load model, evaluate on test set and plot fidelity histogram

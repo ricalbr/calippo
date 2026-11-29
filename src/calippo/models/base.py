@@ -37,7 +37,7 @@ class Mesh(ClementsDecompositionMixin, torch.nn.Module, ABC):
         Number of optical modes (must be even in this version).
     calibration_file : str, optional
         Path to a pickle file containing the hardware calibration data.
-        If None, a random calibration is generated.
+        If None, an ideal calibration is initialized.
     nonlinear : bool, optional
         If True, a non-linear relation between phases and currents is applied:
         phases = static_phases + xtalk @ (I^2 * (1 + nl_factor * I^2)).
@@ -102,7 +102,10 @@ class Mesh(ClementsDecompositionMixin, torch.nn.Module, ABC):
         if calibration_file is not None:
             sp, xt, nl, sigma = self.read_calibration(calibration_file)
         else:
-            sp, xt, nl, sigma = self.generate_random_calibration(xtalk_ampl=1.0, static_phases_ampl=2 * torch.pi)
+            sp = torch.zeros(self.n_phases, dtype=self.dtype)
+            xt = torch.eye(self.n_phases, dtype=self.dtype) * self.xtalk_mask.to(self.dtype)
+            nl = torch.zeros(self.n_phases, dtype=self.dtype)
+            sigma = torch.pi / 4 * torch.ones(self.n_phases // 2, dtype=self.dtype)
 
         # Register as torch.nn.Parameters to enable training
         self.static_phases = torch.nn.Parameter(sp)
@@ -320,97 +323,6 @@ class Mesh(ClementsDecompositionMixin, torch.nn.Module, ABC):
             raise KeyError("Non-linear model is enabled, but 'nl_factor' not found in calibration file.")
         if self.unbalanced_beam_splitters and "sigma" not in calibration:
             raise KeyError("Unbalanced beam splitter model is enabled, but 'sigma' not found in calibration file.")
-
-    def generate_random_calibration(
-        self,
-        xtalk_ampl: float,
-        static_phases_ampl: float,
-        noise: float | None = None,
-    ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
-        """
-        Generate a random calibration (static phases and cross-talk) for
-        simulation purposes.
-
-        Parameters
-        ----------
-        xtalk_ampl : float
-            Average current-squared to phase gain (diagonal of the matrix) in rad/mA2.
-        static_phases_ampl : float
-            Amplitude for initial random static phase distribution in rad.
-        noise : float, optional
-            Noise amount on both diagonal and cross-talks. If None, defaults to xtalk_ampl/10.
-
-        Returns
-        -------
-        tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]
-            - static_phases (rad)
-            - xtalk matrix (rad/mA2)
-            - non_linear factor (rad/mA4)
-            - MZI splitting ratio angle (rad)
-        """
-
-        # Set noise level
-        if noise is None:
-            noise = xtalk_ampl / 10.0
-
-        device = self.device
-        dtype = self.dtype
-        
-        # Build dataset
-        sp_mask = torch.as_tensor(self.static_phases_mask, dtype=dtype)
-        xt_mask = torch.as_tensor(self.xtalk_mask, dtype=dtype)
-
-        # Generate static phases
-        static_phases = (torch.rand(self.n_phases, device=device) * static_phases_ampl) % (2 * torch.pi)
-        static_phases = static_phases * sp_mask
-
-        # Generate cross-talk matrix
-        xtalk = torch.eye(self.n_phases, device=device) * xtalk_ampl
-        xtalk += (torch.rand(self.n_phases, self.n_phases, device=device) - 0.5) * noise
-        xtalk = xtalk * xt_mask
-
-        # Generate non-linear factor
-        if self.non_linear:
-            nl_factor = torch.full((self.n_phases,), noise / (2 * torch.pi), dtype=dtype, device=device)
-            nl_factor = nl_factor * sp_mask
-        else:
-            nl_factor = torch.zeros(self.n_phases, dtype=dtype, device=device)
-
-        # Generate MZI splitting ratio angle
-        sigma = torch.pi / 4 * torch.ones(self.n_phases // 2, dtype=dtype, device=device)
-
-        if self.unbalanced_beam_splitters:
-            sigma += (
-                0.0125 * torch.pi * (torch.rand(self.n_phases // 2, device=device) - 0.5)
-            )  # BS as unbalanced as 45/55
-            # sigma += 0.0250 * torch.pi * (torch.rand(self.n_phases // 2, device=device) - 0.5)  # BS as unbalanced as 40/60
-
-        return static_phases, xtalk, nl_factor, sigma
-
-    def generate_random_currents(self, current_ampl: float, batch_size: int | None = None) -> torch.Tensor:
-        """
-        Generate random currents in mA. Supports single vectors or batches.
-
-        Parameters
-        ----------
-        current_ampl : float
-            Maximum current amplitude in mA.
-        batch_size : int, optional
-            If provided, generates a batch of shape (batch_size, n_phases).
-
-        Returns
-        -------
-        torch.Tensor
-            Tensor of randomized currents in mA.
-        """
-        # Check dimension in order to provide always squeezed shape
-        if batch_size is None:
-            I = torch.sqrt(torch.rand(self.n_phases, device=self.device)) * current_ampl
-        else:
-            I = torch.sqrt(torch.rand(batch_size, self.n_phases, device=self.device)) * current_ampl
-
-        # Return only useful currents
-        return I.mul_(self.static_phases_mask.to(device=I.device, dtype=I.dtype))
 
     def phases_from_currents(self, currents: torch.Tensor) -> torch.Tensor:
         """
@@ -686,4 +598,3 @@ class Mesh(ClementsDecompositionMixin, torch.nn.Module, ABC):
             self.M = self._compute_mixing_layer()  # sigma may have changed
             self._M_key = None
         print(f"Calibration loaded from {path}")
-
