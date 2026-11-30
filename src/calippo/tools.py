@@ -37,7 +37,10 @@ def get_device(device: str | torch.device | None = None) -> torch.device:
         device = torch.device("cpu")
     return device
 
-def sinkhorn(U: torch.Tensor, tol: float = 1e-6, max_iter: int = 1000) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+
+def sinkhorn(
+    U: torch.Tensor, tol: float = 1e-6, max_iter: int = 1000
+) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
     """
     Normalize a (batch of) positive tensors using the Sinkhorn–Knopp algorithm.
 
@@ -100,6 +103,7 @@ def sinkhorn(U: torch.Tensor, tol: float = 1e-6, max_iter: int = 1000) -> tuple[
 
     return W, D_in, D_out
 
+
 def amplitude_fidelity(U_target: torch.Tensor, U_exp: torch.Tensor) -> torch.Tensor:
     """
     Calculate the amplitude fidelity between two complex tensors.
@@ -122,6 +126,7 @@ def amplitude_fidelity(U_target: torch.Tensor, U_exp: torch.Tensor) -> torch.Ten
         Amplitude fidelity values between 0 and 1 (scalar or tensor of shape (B,)).
     """
     return fidelity(torch.abs(U_target), torch.abs(U_exp))
+
 
 def fidelity(U_target: torch.Tensor, U_exp: torch.Tensor) -> torch.Tensor:
     """
@@ -165,6 +170,7 @@ def fidelity(U_target: torch.Tensor, U_exp: torch.Tensor) -> torch.Tensor:
 
     return fid[0] if is_2d else fid
 
+
 def make_real_border(U: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
     """
     Make a unitary tensor or batch of tensors "real-bordered".
@@ -201,6 +207,7 @@ def make_real_border(U: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor, torch
     D_left = torch.diag_embed(ph_left)
     D_right = torch.diag_embed(ph_right)
     return R, D_left, D_right
+
 
 def get_haar_unitary(
     size: int,

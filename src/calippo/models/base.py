@@ -82,7 +82,7 @@ class Mesh(ClementsDecompositionMixin, torch.nn.Module, ABC):
             raise ValueError(f"dtype must be torch.float32 or torch.float64, found {dtype}.")
         self.dtype = dtype
         self.cdtype = _COMPLEX_OF[dtype]
-        
+
         # Register as PyTorch buffers for device compatibility (non-trainable)
         # TODO: make two properties for static_phases_mask and xt_mask
         xt_sign = self._generate_xtalk_sign()
@@ -351,7 +351,7 @@ class Mesh(ClementsDecompositionMixin, torch.nn.Module, ABC):
             raise ValueError(
                 f"Dimension mismatch: expected last dimension to be {self.n_phases}, found {currents.shape[-1]}."
             )
-                
+
         I2 = currents.to(device=self.device, dtype=self.dtype) ** 2
         I2_eff = I2 * (1 + self.nl_factor * I2)
 
@@ -406,7 +406,7 @@ class Mesh(ClementsDecompositionMixin, torch.nn.Module, ABC):
 
         # xtalk is fixed, so invert once and reuse for every solve
         xtalk_inv = torch.linalg.inv(xtalk)
-        
+
         I2_eff = xtalk_inv @ target_diff
 
         mean_I2 = I2_eff.mean()
@@ -548,7 +548,7 @@ class Mesh(ClementsDecompositionMixin, torch.nn.Module, ABC):
         model be rebuilt from the file.
         """
         source = state_dict if state_dict is not None else self.state_dict()
-        
+
         dtype = self.dtype
 
         def param(name: str) -> torch.Tensor:

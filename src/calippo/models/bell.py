@@ -114,26 +114,26 @@ class Bell(Mesh):
         sign = torch.where(closer_to_victim, 1, -1)
 
         return (interacts * sign).to(dtype)
-    
+
     @staticmethod
     def make_remap(n_modes: int, dtype: torch.dtype = torch.int64) -> torch.Tensor:
         """
         Generate the remapping matrix for the Clements -> Bell/Walmsley
         phase ordering, fully generalized for any even n_modes >= 2.
-        
+
         Parameters:
         -----------
         n_modes : int
             Number of optical modes (must be even).
         dtype : torch.dtype, optional
             Output dtype. Default is torch.int64.
-            
+
         Returns:
         --------
         torch.Tensor
             Integer remapping tensor with shape (n_phases, n_phases), where
             n_phases = n_modes * (n_modes - 1).
-        
+
         Raises:
         -------
         ValueError
@@ -187,7 +187,7 @@ class Bell(Mesh):
             groups.append(current_group)
 
         return remap
-    
+
     def _generate_xtalk_sign(self) -> torch.Tensor:
         """
         Generate the cross-talk sign matrix for the Bell architecture,
@@ -327,7 +327,9 @@ if __name__ == "__main__":
         batch_size = 1000
         dtype = torch.float32
         plot = True
-        cal_file = pathlib.Path(__file__).resolve().parents[3] / f"data/synthetic_calibrations/bell_{n}modes_random_cal.pkl"
+        cal_file = (
+            pathlib.Path(__file__).resolve().parents[3] / f"data/synthetic_calibrations/bell_{n}modes_random_cal.pkl"
+        )
 
         # Initialize the processor activating the non-linear model
         processor = Bell(

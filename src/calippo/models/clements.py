@@ -93,7 +93,7 @@ class Clements(Mesh):
         -------
         torch.Tensor, shape (n_modes * (n_modes - 1), n_modes * (n_modes - 1))
             The sign matrix, with the phase ordering of ``clements_shifters``.
-        
+
         Raises:
         -------
         ValueError
@@ -273,7 +273,7 @@ class Clements(Mesh):
             target_infidelity=target_infidelity,
             verbose=verbose,
         )
-    
+
 
 if __name__ == "__main__":
 
@@ -292,7 +292,10 @@ if __name__ == "__main__":
         batch_size = 1000
         dtype = torch.float32
         plot = True
-        cal_file = pathlib.Path(__file__).resolve().parents[3] / f"data/synthetic_calibrations/clements_{n}modes_random_cal.pkl"
+        cal_file = (
+            pathlib.Path(__file__).resolve().parents[3]
+            / f"data/synthetic_calibrations/clements_{n}modes_random_cal.pkl"
+        )
 
         # Initialize the processor activating the non-linear model
         processor = Clements(

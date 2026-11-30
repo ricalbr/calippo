@@ -114,9 +114,7 @@ def generate_random_calibration(
     sigma = torch.pi / 4 * torch.ones(P // 2, dtype=dtype, device=device)
 
     if model.unbalanced_beam_splitters:
-        sigma += (
-            0.0125 * torch.pi * (torch.rand(P // 2, device=device, dtype=dtype) - 0.5)
-        )  # BS as unbalanced as 45/55
+        sigma += 0.0125 * torch.pi * (torch.rand(P // 2, device=device, dtype=dtype) - 0.5)  # BS as unbalanced as 45/55
 
     return static_phases, xtalk, nl_factor, sigma
 

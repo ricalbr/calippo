@@ -23,7 +23,6 @@ import dataclasses
 
 import torch
 
-
 # Real dtype -> matching complex dtype
 _COMPLEX_OF = {torch.float32: torch.complex64, torch.float64: torch.complex128}
 
@@ -187,7 +186,9 @@ class ClementsDecompositionMixin:
         return T_dag
 
     @staticmethod
-    def _phases_null_right(row: int, col: int, W: torch.Tensor, sigma: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
+    def _phases_null_right(
+        row: int, col: int, W: torch.Tensor, sigma: torch.Tensor
+    ) -> tuple[torch.Tensor, torch.Tensor]:
         """
         Solve for ``(theta, phi)`` such that ``(W @ T^†)[row, col] = 0``.
 
@@ -233,7 +234,9 @@ class ClementsDecompositionMixin:
         return torch.remainder(theta, 2 * torch.pi), torch.remainder(phi, 2 * torch.pi)
 
     @staticmethod
-    def _phases_null_left(row: int, col: int, W: torch.Tensor, sigma: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
+    def _phases_null_left(
+        row: int, col: int, W: torch.Tensor, sigma: torch.Tensor
+    ) -> tuple[torch.Tensor, torch.Tensor]:
         """
         Solve for ``(theta, phi)`` such that ``(T @ W)[row + 1, col] = 0``.
 
