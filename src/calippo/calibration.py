@@ -31,6 +31,7 @@ import pickle
 import time
 from dataclasses import dataclass
 from typing import Callable
+import warnings
 
 import matplotlib.pyplot as plt
 import numpy as np
@@ -58,12 +59,89 @@ class TrainingConfig:
     escape_patience: int = 500
     max_escape_attempts: int = 15
     min_loss_rel_delta: float = 0.01
-    xt_check_interval: int = 1000  # epochs counted from the start of each restart; 0 = off
+    xt_check_interval: int = 1001  # epochs counted from the start of each restart; 0 = off
 
     # Optimization
     initial_lr: float = 1e-7
     lr_scheduler_patience: int = 200
     lr_scheduler_factor: float = 0.5
+
+
+def linear_init_parameters(
+    model,
+    I_train,
+    U_mag_train,
+    current_2pi: float = 10.0,
+    max_iter: int = 60,
+    xt_reg: float = 1e-4,
+    fid_weight: float = 0.5,
+):
+    """
+    Precondition `static_phases` and `xtalk` on (I_train -> U_mag_train) with L-BFGS.
+    Keeps the current parameters if the fidelity does not improve.
+    """
+    dtype, device = model.dtype, model.device
+
+    # Constant masks and inputs
+    sp_mask = (model.static_phases_mask > 0).to(dtype)
+    xt_sign = (model.xtalk_mask > 0).to(dtype) * model.xtalk_sign
+    I2 = (I_train**2).to(dtype)
+    U_target = U_mag_train.to(dtype)
+
+    # Nominal crosstalk, stored as the inverse softplus so the optimizer works unconstrained
+    nominal_xt = max(2 * math.pi / max(current_2pi**2, 1e-6), 1e-4)
+    xt_raw_init = math.log(math.expm1(min(nominal_xt, 20.0)))
+
+    with torch.no_grad():
+        model.M = model._compute_mixing_layer()
+        if model.non_linear:
+            model.nl_factor.zero_()
+            model.nl_factor.requires_grad_(False)
+
+        sp = torch.nn.Parameter(model.static_phases.detach() * sp_mask)
+        xt = torch.nn.Parameter(torch.full_like(model.xtalk, xt_raw_init))
+
+    def fit_terms():
+        sp_eff = sp * sp_mask
+        xt_eff = torch.nn.functional.softplus(xt) * xt_sign
+        phases = sp_eff + I2 @ xt_eff.T
+        u_mag = torch.abs(model.U_from_phases(phases))
+        fid = amplitude_fidelity(U_target, u_mag).mean()
+        loss = torch.nn.functional.mse_loss(u_mag, U_target) + fid_weight * (1.0 - fid) + xt_reg * xt_eff.pow(2).mean()
+        return loss, fid, sp_eff, xt_eff
+
+    with torch.no_grad():
+        fid_start = fit_terms()[1].item()
+
+    optimizer = torch.optim.LBFGS(
+        [sp, xt],
+        lr=1.0,
+        max_iter=max_iter,
+        max_eval=int(1.5 * max_iter),
+        history_size=20,
+        line_search_fn="strong_wolfe",
+        tolerance_grad=1e-9,
+        tolerance_change=1e-12,
+    )
+
+    def closure():
+        optimizer.zero_grad(set_to_none=True)
+        loss, _, _, _ = fit_terms()
+        loss.backward()
+        return loss
+
+    try:
+        optimizer.step(closure)
+    except RuntimeError as e:
+        warnings.warn(f"L-BFGS stopped early: {e}")
+
+    with torch.no_grad():
+        _, fid_end, sp_eff, xt_eff = fit_terms()
+        if fid_end.item() > fid_start:
+            model.static_phases.copy_(sp_eff)
+            model.xtalk.copy_(xt_eff)
+
+    apply_constraints(model)
 
 
 def apply_constraints(model):
@@ -247,6 +325,7 @@ class CrosstalkManager:
             sign = model.xtalk_sign
             model.xtalk[bad_offdiag_mask] = sign[bad_offdiag_mask] * CrosstalkManager.OFFDIAG_RESET * ref_diag
             model.xtalk.diagonal()[bad_diag_mask] = sign.diagonal()[bad_diag_mask] * ref_diag
+
             sp_mask = bad_diag_mask & model.static_phases_mask.bool()
             n = sp_mask.sum().item()
             if n > 0:
@@ -320,6 +399,8 @@ class TrainingPipeline:
         i_train, u_train = train_data
         i_test, u_test = test_data
 
+        linear_init_parameters(processor, *train_bundle)
+
         # Re-init and Find LR
         reinitialize_model_parameters(self.trainer.model, self.config.current_2pi)
         opt_lr = lr_finder(
@@ -382,7 +463,6 @@ class TrainingPipeline:
         best_fid_this_start = -1
         epochs_no_improve = 0
         escape_attempts = 0
-        periodic_fixes = 0
         nl_frozen = True
         sigma_frozen = True
         old_epoch = current_epoch
@@ -399,12 +479,17 @@ class TrainingPipeline:
             else:
                 epochs_no_improve += 1
 
-            if self.config.xt_check_interval and (current_epoch - old_epoch) % self.config.xt_check_interval == 0:
+            if current_epoch <= 1_000:
+                xtci = self.config.xt_check_interval // 9
+            else:
+                xtci = self.config.xt_check_interval
+
+            if self.config.xt_check_interval and (current_epoch - old_epoch) % xtci == 0:
                 n_ill = self._repair_crosstalk()
-                if n_ill:
-                    periodic_fixes += 1
+                if n_ill > self.trainer.model.n_modes // 2 and xtci >= self.config.xt_check_interval:
                     print(f"XT FIX [periodic] - Found {n_ill} ill-elements in cross-talk matrix.")
                     epochs_no_improve = 0
+
             # Evaluation & Curriculum learning only if not periodic xtalk fix occurred
             elif current_epoch % self.config.check_interval == 0 and current_epoch != 0:
                 current_time = time.perf_counter()
@@ -596,12 +681,14 @@ if __name__ == "__main__":
 
     # Paths
     root_dir = pathlib.Path(__file__).resolve().parents[2]
+    # data_dir = root_dir / "data" / "clements_6modes_chromium_vienna"
     data_dir = root_dir / "data" / "synthetic_datasets"
     cal_dir = root_dir / "data" / "synthetic_calibrations"
 
-    n_modes = 6
-    arch = "bell"  # "bell" or "clements"
+    n_modes = 12
+    arch = "bell"
     datapath = data_dir / f"{arch}_{n_modes}modes_random_data.pkl"
+    # datapath = data_dir / "20261117_PIC6810.pkl"
 
     # Setup
     mesh_cls = Bell if arch == "bell" else Clements
@@ -610,7 +697,7 @@ if __name__ == "__main__":
         non_linear=True,
         unbalanced_beam_splitters=True,
         device=device,
-        dtype=torch.float32,
+        dtype=torch.float64,
     )
     cfg = TrainingConfig()
 
