@@ -40,6 +40,11 @@ src/**/*.npz
 src/**/*.pkl
 src/**/*.pickle
 
+# Training and plots
+checkpoints/
+src/**/*.png
+src/**/*.svg
+
 # Editors and OS files
 .idea/
 .vscode/
