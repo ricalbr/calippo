@@ -1,1 +1,25 @@
-"""@author: Andrea Crespi, Francesco Ceccarelli, Riccardo AlbieroDigital twin models for Universal Photonic Processors (UPP).This package defines objects implementing a photonic processor builtaccording to a sequence of mixing and phase layers. Multiple instancesare supported in parallel, namely multiple configurations of phasescan be calculated together using batch processing.Classes-------Mesh    Abstract base class defining the standard mesh for UPP digital twins.Clements    A photonic processor built according to Clements et al. Optica 3.12    (2016): 1460-1465.Bell    A photonic processor built according to Bell et al. APL Photonics 6.7    (2021).MZIOp    Dataclass representing a single batched MZI operation in the rectangular    mesh."""from calippo.models.base import Meshfrom calippo.models.bell import Bellfrom calippo.models.clements import Clementsfrom calippo.models.decomposition import MZIOp__all__ = ["Mesh", "Clements", "Bell", "MZIOp"]
+"""
+Photonic processor models for Universal Photonic Processors (UPP).
+
+This package provides digital twin models for photonic mesh architectures:
+- Clements: Rectangular mesh (Clements et al., Optica 2016)
+- Bell: Bell rectangular mesh (Bell et al., APL Photonics 2021)
+
+Both support:
+- Batched optical propagation
+- Thermal cross-talk modeling with sign matrices
+- Analytical unitary decomposition (Clements algorithm)
+- Non-linear thermal phase shifters
+- Unbalanced beam splitters
+- CUDA-compatible training with mixed precision
+"""
+
+from calippo.models.base import Mesh
+from calippo.models.bell import Bell
+from calippo.models.clements import Clements
+
+__all__ = [
+    "Mesh",
+    "Bell",
+    "Clements",
+]
