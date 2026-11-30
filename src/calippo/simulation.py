@@ -1,6 +1,7 @@
 # TODO:
 #  - Add simulation for Clements. We need to implement the full remapping.
 #  - Is everything ok for CUDA? e.g. float32/64, etc.
+#  - Compare random calibration to experimental ones to verify the physics. 
 
 """
 @author: Andrea Crespi, Francesco Ceccarelli, Riccardo Albiero
