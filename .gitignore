@@ -216,3 +216,4 @@ src/**/*.pickle
 src/**/*.png
 src/**/*.jpg
 src/**/*.svg
+data/synthetic_calibrations
