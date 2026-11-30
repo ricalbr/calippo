@@ -56,13 +56,22 @@ class Bell(Mesh):
         """
         Sign matrix of the thermal cross-talk of a Bell mesh with ``n_modes`` modes.
 
-        Phase shifters are arranged in ``n_modes`` columns (layers), each acting on the
-        top ``n_modes - 1`` waveguides while waveguide ``n_modes - 1`` serves as the
-        unheated phase reference. Interactions occur within the same layer between
-        implemented shifters, and the sign is ``+1`` when the aggressor is closer to
-        the victim waveguide than to the bottom reference waveguide (``2 * m_a <= m_v + N - 1``),
-        and ``-1`` otherwise.
-        
+        Phase shifters are arranged in ``n_modes`` columns (layers), each with
+        ``n_modes - 1`` shifter slots:
+
+        * **First and last columns (``c = 0`` and ``c = n_modes - 1``):** only
+          even slots (``0, 2, ...``) in column ``0`` and odd slots (``1, 3, ...``)
+          in column ``n_modes - 1`` are implemented, each setting the differential
+          phase ``phi(m_v) - phi(m_v + 1)`` across an MZI arm pair. An aggressor
+          in the same column heats the upper arm ``m_v`` more than the lower arm
+          ``m_v + 1`` when ``m_a <= m_v`` (``+1``), and heats the lower arm more
+          when attacking from below, i.e. ``m_a > m_v`` (``-1``).
+        * **Interior columns (``1 <= c <= n_modes - 2``):** all ``n_modes - 1``
+          shifters are active and referenced against the unheated bottom waveguide
+          ``n_modes - 1``. The interaction sign is ``+1`` when the aggressor is
+          closer to the victim waveguide than to the bottom reference waveguide
+          (``2 * m_a <= m_v + N - 1``), and ``-1`` otherwise.
+
         Parameters
         ----------
         n_modes : int
@@ -74,9 +83,9 @@ class Bell(Mesh):
         -------
         torch.Tensor, shape (n_modes * (n_modes - 1), n_modes * (n_modes - 1))
             The sign matrix, with the phase ordering of ``bell_shifters``.
-        
-        Raises:
-        -------
+
+        Raises
+        ------
         ValueError
             If ``n_modes`` is less than 2 or is not an even integer.
         """
@@ -96,11 +105,16 @@ class Bell(Mesh):
         victim_mode, aggressor_mode = mode[:, None], mode[None, :]
 
         interacts = (victim_layer == aggressor_layer) & used[:, None] & used[None, :]
-        closer_to_victim = 2 * aggressor_mode <= victim_mode + (N - 1)
+        is_edge_col = (victim_layer == 0) | (victim_layer == N - 1)
+        closer_to_victim = torch.where(
+            is_edge_col,
+            aggressor_mode <= victim_mode,
+            2 * aggressor_mode <= victim_mode + (N - 1),
+        )
         sign = torch.where(closer_to_victim, 1, -1)
 
         return (interacts * sign).to(dtype)
-
+    
     @staticmethod
     def make_remap(n_modes: int, dtype: torch.dtype = torch.int64) -> torch.Tensor:
         """
