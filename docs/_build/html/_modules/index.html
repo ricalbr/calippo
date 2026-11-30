@@ -1,0 +1,1134 @@
+
+
+<!DOCTYPE html>
+<html class="writer-html5" lang="en" data-content_root="../">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Overview: module code &mdash; calippo 0.1.0 documentation</title>
+      <link rel="stylesheet" type="text/css" href="../_static/pygments.css?v=b86133f3" />
+      <link rel="stylesheet" type="text/css" href="../_static/css/theme.css?v=9edc463e" />
+      <link rel="stylesheet" type="text/css" href="../_static/copybutton.css?v=76b2166b" />
+
+  
+      <script src="../_static/jquery.js?v=5d32c60e"></script>
+      <script src="../_static/_sphinx_javascript_frameworks_compat.js?v=2cd50e6c"></script>
+      <script src="../_static/documentation_options.js?v=01f34227"></script>
+      <script src="../_static/doctools.js?v=fd6eb6e6"></script>
+      <script src="../_static/sphinx_highlight.js?v=6ffebe34"></script>
+      <script src="../_static/clipboard.min.js?v=a7894cd8"></script>
+      <script src="../_static/copybutton.js?v=f281be69"></script>
+    <script src="../_static/js/theme.js"></script>
+    <link rel="index" title="Index" href="../genindex.html" />
+    <link rel="search" title="Search" href="../search.html" /> 
+</head>
+
+<body class="wy-body-for-nav"> 
+  <div class="wy-grid-for-nav">
+    <nav data-toggle="wy-nav-shift" class="wy-nav-side">
+      <div class="wy-side-scroll">
+        <div class="wy-side-nav-search" >
+
+          
+          
+          <a href="../index.html" class="icon icon-home">
+            calippo
+          </a>
+<div role="search">
+  <form id="rtd-search-form" class="wy-form" action="../search.html" method="get">
+    <input type="text" name="q" placeholder="Search docs" aria-label="Search docs" />
+    <input type="hidden" name="check_keywords" value="yes" />
+    <input type="hidden" name="area" value="default" />
+  </form>
+</div>
+        </div><div class="wy-menu wy-menu-vertical" data-spy="affix" role="navigation" aria-label="Navigation menu">
+              <p class="caption" role="heading"><span class="caption-text">User Guide</span></p>
+<ul>
+<li class="toctree-l1"><a class="reference internal" href="../getting_started.html">Getting Started</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../getting_started.html#core-concepts">Core Concepts</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../getting_started.html#digital-twin">Digital Twin</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../getting_started.html#parameter-count">Parameter Count</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../getting_started.html#supported-architectures">Supported Architectures</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../getting_started.html#installation">Installation</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../getting_started.html#development-install">Development Install</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../getting_started.html#dependencies">Dependencies</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../getting_started.html#basic-usage">Basic Usage</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../getting_started.html#creating-a-processor">Creating a Processor</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../getting_started.html#loading-calibration">Loading Calibration</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../getting_started.html#forward-propagation">Forward Propagation</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../getting_started.html#unitary-decomposition">Unitary Decomposition</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../getting_started.html#phase-current-conversion">Phase-Current Conversion</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../getting_started.html#working-with-data">Working with Data</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../getting_started.html#dataset-format">Dataset Format</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../getting_started.html#loading-data">Loading Data</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../getting_started.html#training-calibration">Training / Calibration</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../getting_started.html#key-training-features">Key Training Features</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../getting_started.html#hardware-control">Hardware Control</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../getting_started.html#next-steps">Next Steps</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../models.html">Models</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../models.html#module-structure">Module Structure</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../models.html#base-class-mesh">Base Class: Mesh</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../models.html#calippo.models.base.Mesh"><code class="docutils literal notranslate"><span class="pre">Mesh</span></code></a><ul>
+<li class="toctree-l4"><a class="reference internal" href="../models.html#calippo.models.base.Mesh.T_destination"><code class="docutils literal notranslate"><span class="pre">Mesh.T_destination</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../models.html#calippo.models.base.Mesh.U_from_phases"><code class="docutils literal notranslate"><span class="pre">Mesh.U_from_phases()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../models.html#calippo.models.base.Mesh.add_module"><code class="docutils literal notranslate"><span class="pre">Mesh.add_module()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../models.html#calippo.models.base.Mesh.apply"><code class="docutils literal notranslate"><span class="pre">Mesh.apply()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../models.html#calippo.models.base.Mesh.bfloat16"><code class="docutils literal notranslate"><span class="pre">Mesh.bfloat16()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../models.html#calippo.models.base.Mesh.buffers"><code class="docutils literal notranslate"><span class="pre">Mesh.buffers()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../models.html#calippo.models.base.Mesh.call_super_init"><code class="docutils literal notranslate"><span class="pre">Mesh.call_super_init</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../models.html#calippo.models.base.Mesh.children"><code class="docutils literal notranslate"><span class="pre">Mesh.children()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../models.html#calippo.models.base.Mesh.compile"><code class="docutils literal notranslate"><span class="pre">Mesh.compile()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../models.html#calippo.models.base.Mesh.cpu"><code class="docutils literal notranslate"><span class="pre">Mesh.cpu()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../models.html#calippo.models.base.Mesh.cuda"><code class="docutils literal notranslate"><span class="pre">Mesh.cuda()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../models.html#calippo.models.base.Mesh.currents_from_phases"><code class="docutils literal notranslate"><span class="pre">Mesh.currents_from_phases()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../models.html#calippo.models.base.Mesh.decompose"><code class="docutils literal notranslate"><span class="pre">Mesh.decompose()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../models.html#calippo.models.base.Mesh.device"><code class="docutils literal notranslate"><span class="pre">Mesh.device</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../models.html#calippo.models.base.Mesh.double"><code class="docutils literal notranslate"><span class="pre">Mesh.double()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../models.html#calippo.models.base.Mesh.dump_patches"><code class="docutils literal notranslate"><span class="pre">Mesh.dump_patches</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../models.html#calippo.models.base.Mesh.eval"><code class="docutils literal notranslate"><span class="pre">Mesh.eval()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../models.html#calippo.models.base.Mesh.export_calibration"><code class="docutils literal notranslate"><span class="pre">Mesh.export_calibration()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../models.html#calippo.models.base.Mesh.extra_repr"><code class="docutils literal notranslate"><span class="pre">Mesh.extra_repr()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../models.html#calippo.models.base.Mesh.float"><code class="docutils literal notranslate"><span class="pre">Mesh.float()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../models.html#calippo.models.base.Mesh.forward"><code class="docutils literal notranslate"><span class="pre">Mesh.forward()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../models.html#calippo.models.base.Mesh.get_buffer"><code class="docutils literal notranslate"><span class="pre">Mesh.get_buffer()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../models.html#calippo.models.base.Mesh.get_extra_state"><code class="docutils literal notranslate"><span class="pre">Mesh.get_extra_state()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../models.html#calippo.models.base.Mesh.get_parameter"><code class="docutils literal notranslate"><span class="pre">Mesh.get_parameter()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../models.html#calippo.models.base.Mesh.get_submodule"><code class="docutils literal notranslate"><span class="pre">Mesh.get_submodule()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../models.html#calippo.models.base.Mesh.half"><code class="docutils literal notranslate"><span class="pre">Mesh.half()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../models.html#calippo.models.base.Mesh.ipu"><code class="docutils literal notranslate"><span class="pre">Mesh.ipu()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../models.html#calippo.models.base.Mesh.load_calibration"><code class="docutils literal notranslate"><span class="pre">Mesh.load_calibration()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../models.html#calippo.models.base.Mesh.load_state_dict"><code class="docutils literal notranslate"><span class="pre">Mesh.load_state_dict()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../models.html#calippo.models.base.Mesh.modules"><code class="docutils literal notranslate"><span class="pre">Mesh.modules()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../models.html#calippo.models.base.Mesh.mtia"><code class="docutils literal notranslate"><span class="pre">Mesh.mtia()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../models.html#calippo.models.base.Mesh.mzi_matrix"><code class="docutils literal notranslate"><span class="pre">Mesh.mzi_matrix()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../models.html#calippo.models.base.Mesh.mzi_matrix_dag"><code class="docutils literal notranslate"><span class="pre">Mesh.mzi_matrix_dag()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../models.html#calippo.models.base.Mesh.n_mixing_layers"><code class="docutils literal notranslate"><span class="pre">Mesh.n_mixing_layers</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../models.html#calippo.models.base.Mesh.named_buffers"><code class="docutils literal notranslate"><span class="pre">Mesh.named_buffers()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../models.html#calippo.models.base.Mesh.named_children"><code class="docutils literal notranslate"><span class="pre">Mesh.named_children()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../models.html#calippo.models.base.Mesh.named_modules"><code class="docutils literal notranslate"><span class="pre">Mesh.named_modules()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../models.html#calippo.models.base.Mesh.named_parameters"><code class="docutils literal notranslate"><span class="pre">Mesh.named_parameters()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../models.html#calippo.models.base.Mesh.parameters"><code class="docutils literal notranslate"><span class="pre">Mesh.parameters()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../models.html#calippo.models.base.Mesh.phases_from_U"><code class="docutils literal notranslate"><span class="pre">Mesh.phases_from_U()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../models.html#calippo.models.base.Mesh.phases_from_currents"><code class="docutils literal notranslate"><span class="pre">Mesh.phases_from_currents()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../models.html#calippo.models.base.Mesh.read_calibration"><code class="docutils literal notranslate"><span class="pre">Mesh.read_calibration()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../models.html#calippo.models.base.Mesh.register_backward_hook"><code class="docutils literal notranslate"><span class="pre">Mesh.register_backward_hook()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../models.html#calippo.models.base.Mesh.register_buffer"><code class="docutils literal notranslate"><span class="pre">Mesh.register_buffer()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../models.html#calippo.models.base.Mesh.register_forward_hook"><code class="docutils literal notranslate"><span class="pre">Mesh.register_forward_hook()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../models.html#calippo.models.base.Mesh.register_forward_pre_hook"><code class="docutils literal notranslate"><span class="pre">Mesh.register_forward_pre_hook()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../models.html#calippo.models.base.Mesh.register_full_backward_hook"><code class="docutils literal notranslate"><span class="pre">Mesh.register_full_backward_hook()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../models.html#calippo.models.base.Mesh.register_full_backward_pre_hook"><code class="docutils literal notranslate"><span class="pre">Mesh.register_full_backward_pre_hook()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../models.html#calippo.models.base.Mesh.register_load_state_dict_post_hook"><code class="docutils literal notranslate"><span class="pre">Mesh.register_load_state_dict_post_hook()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../models.html#calippo.models.base.Mesh.register_load_state_dict_pre_hook"><code class="docutils literal notranslate"><span class="pre">Mesh.register_load_state_dict_pre_hook()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../models.html#calippo.models.base.Mesh.register_module"><code class="docutils literal notranslate"><span class="pre">Mesh.register_module()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../models.html#calippo.models.base.Mesh.register_parameter"><code class="docutils literal notranslate"><span class="pre">Mesh.register_parameter()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../models.html#calippo.models.base.Mesh.register_state_dict_post_hook"><code class="docutils literal notranslate"><span class="pre">Mesh.register_state_dict_post_hook()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../models.html#calippo.models.base.Mesh.register_state_dict_pre_hook"><code class="docutils literal notranslate"><span class="pre">Mesh.register_state_dict_pre_hook()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../models.html#calippo.models.base.Mesh.requires_grad_"><code class="docutils literal notranslate"><span class="pre">Mesh.requires_grad_()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../models.html#calippo.models.base.Mesh.set_extra_state"><code class="docutils literal notranslate"><span class="pre">Mesh.set_extra_state()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../models.html#calippo.models.base.Mesh.set_submodule"><code class="docutils literal notranslate"><span class="pre">Mesh.set_submodule()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../models.html#calippo.models.base.Mesh.share_memory"><code class="docutils literal notranslate"><span class="pre">Mesh.share_memory()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../models.html#calippo.models.base.Mesh.state_dict"><code class="docutils literal notranslate"><span class="pre">Mesh.state_dict()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../models.html#calippo.models.base.Mesh.to"><code class="docutils literal notranslate"><span class="pre">Mesh.to()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../models.html#calippo.models.base.Mesh.to_empty"><code class="docutils literal notranslate"><span class="pre">Mesh.to_empty()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../models.html#calippo.models.base.Mesh.train"><code class="docutils literal notranslate"><span class="pre">Mesh.train()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../models.html#calippo.models.base.Mesh.training"><code class="docutils literal notranslate"><span class="pre">Mesh.training</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../models.html#calippo.models.base.Mesh.type"><code class="docutils literal notranslate"><span class="pre">Mesh.type()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../models.html#calippo.models.base.Mesh.xpu"><code class="docutils literal notranslate"><span class="pre">Mesh.xpu()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../models.html#calippo.models.base.Mesh.zero_grad"><code class="docutils literal notranslate"><span class="pre">Mesh.zero_grad()</span></code></a></li>
+</ul>
+</li>
+<li class="toctree-l3"><a class="reference internal" href="../models.html#key-parameters">Key Parameters</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../models.html#learnable-parameters">Learnable Parameters</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../models.html#buffers-non-trainable">Buffers (Non-Trainable)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../models.html#public-methods">Public Methods</a><ul>
+<li class="toctree-l4"><a class="reference internal" href="../generated/calippo.models.base.Mesh.phases_from_currents.html">calippo.models.base.Mesh.phases_from_currents</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../generated/calippo.models.base.Mesh.currents_from_phases.html">calippo.models.base.Mesh.currents_from_phases</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../generated/calippo.models.base.Mesh.U_from_phases.html">calippo.models.base.Mesh.U_from_phases</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../generated/calippo.models.base.Mesh.phases_from_U.html">calippo.models.base.Mesh.phases_from_U</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../generated/calippo.models.base.Mesh.forward.html">calippo.models.base.Mesh.forward</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../generated/calippo.models.base.Mesh.export_calibration.html">calippo.models.base.Mesh.export_calibration</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../generated/calippo.models.base.Mesh.load_calibration.html">calippo.models.base.Mesh.load_calibration</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../generated/calippo.models.base.Mesh.read_calibration.html">calippo.models.base.Mesh.read_calibration</a></li>
+</ul>
+</li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../models.html#bell-architecture">Bell Architecture</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../models.html#calippo.models.bell.Bell"><code class="docutils literal notranslate"><span class="pre">Bell</span></code></a><ul>
+<li class="toctree-l4"><a class="reference internal" href="../models.html#calippo.models.bell.Bell.T_destination"><code class="docutils literal notranslate"><span class="pre">Bell.T_destination</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../models.html#calippo.models.bell.Bell.U_from_phases"><code class="docutils literal notranslate"><span class="pre">Bell.U_from_phases()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../models.html#calippo.models.bell.Bell.add_module"><code class="docutils literal notranslate"><span class="pre">Bell.add_module()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../models.html#calippo.models.bell.Bell.apply"><code class="docutils literal notranslate"><span class="pre">Bell.apply()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../models.html#calippo.models.bell.Bell.bell_xtalk_sign"><code class="docutils literal notranslate"><span class="pre">Bell.bell_xtalk_sign()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../models.html#calippo.models.bell.Bell.bfloat16"><code class="docutils literal notranslate"><span class="pre">Bell.bfloat16()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../models.html#calippo.models.bell.Bell.buffers"><code class="docutils literal notranslate"><span class="pre">Bell.buffers()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../models.html#calippo.models.bell.Bell.call_super_init"><code class="docutils literal notranslate"><span class="pre">Bell.call_super_init</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../models.html#calippo.models.bell.Bell.children"><code class="docutils literal notranslate"><span class="pre">Bell.children()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../models.html#calippo.models.bell.Bell.compile"><code class="docutils literal notranslate"><span class="pre">Bell.compile()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../models.html#calippo.models.bell.Bell.cpu"><code class="docutils literal notranslate"><span class="pre">Bell.cpu()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../models.html#calippo.models.bell.Bell.cuda"><code class="docutils literal notranslate"><span class="pre">Bell.cuda()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../models.html#calippo.models.bell.Bell.currents_from_phases"><code class="docutils literal notranslate"><span class="pre">Bell.currents_from_phases()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../models.html#calippo.models.bell.Bell.decompose"><code class="docutils literal notranslate"><span class="pre">Bell.decompose()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../models.html#calippo.models.bell.Bell.device"><code class="docutils literal notranslate"><span class="pre">Bell.device</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../models.html#calippo.models.bell.Bell.double"><code class="docutils literal notranslate"><span class="pre">Bell.double()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../models.html#calippo.models.bell.Bell.dump_patches"><code class="docutils literal notranslate"><span class="pre">Bell.dump_patches</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../models.html#calippo.models.bell.Bell.eval"><code class="docutils literal notranslate"><span class="pre">Bell.eval()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../models.html#calippo.models.bell.Bell.export_calibration"><code class="docutils literal notranslate"><span class="pre">Bell.export_calibration()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../models.html#calippo.models.bell.Bell.extra_repr"><code class="docutils literal notranslate"><span class="pre">Bell.extra_repr()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../models.html#calippo.models.bell.Bell.float"><code class="docutils literal notranslate"><span class="pre">Bell.float()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../models.html#calippo.models.bell.Bell.forward"><code class="docutils literal notranslate"><span class="pre">Bell.forward()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../models.html#calippo.models.bell.Bell.get_buffer"><code class="docutils literal notranslate"><span class="pre">Bell.get_buffer()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../models.html#calippo.models.bell.Bell.get_extra_state"><code class="docutils literal notranslate"><span class="pre">Bell.get_extra_state()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../models.html#calippo.models.bell.Bell.get_parameter"><code class="docutils literal notranslate"><span class="pre">Bell.get_parameter()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../models.html#calippo.models.bell.Bell.get_submodule"><code class="docutils literal notranslate"><span class="pre">Bell.get_submodule()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../models.html#calippo.models.bell.Bell.half"><code class="docutils literal notranslate"><span class="pre">Bell.half()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../models.html#calippo.models.bell.Bell.ipu"><code class="docutils literal notranslate"><span class="pre">Bell.ipu()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../models.html#calippo.models.bell.Bell.load_calibration"><code class="docutils literal notranslate"><span class="pre">Bell.load_calibration()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../models.html#calippo.models.bell.Bell.load_state_dict"><code class="docutils literal notranslate"><span class="pre">Bell.load_state_dict()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../models.html#calippo.models.bell.Bell.make_remap"><code class="docutils literal notranslate"><span class="pre">Bell.make_remap()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../models.html#calippo.models.bell.Bell.minimize_currents"><code class="docutils literal notranslate"><span class="pre">Bell.minimize_currents()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../models.html#calippo.models.bell.Bell.modules"><code class="docutils literal notranslate"><span class="pre">Bell.modules()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../models.html#calippo.models.bell.Bell.mtia"><code class="docutils literal notranslate"><span class="pre">Bell.mtia()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../models.html#calippo.models.bell.Bell.mzi_matrix"><code class="docutils literal notranslate"><span class="pre">Bell.mzi_matrix()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../models.html#calippo.models.bell.Bell.mzi_matrix_dag"><code class="docutils literal notranslate"><span class="pre">Bell.mzi_matrix_dag()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../models.html#calippo.models.bell.Bell.n_mixing_layers"><code class="docutils literal notranslate"><span class="pre">Bell.n_mixing_layers</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../models.html#calippo.models.bell.Bell.named_buffers"><code class="docutils literal notranslate"><span class="pre">Bell.named_buffers()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../models.html#calippo.models.bell.Bell.named_children"><code class="docutils literal notranslate"><span class="pre">Bell.named_children()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../models.html#calippo.models.bell.Bell.named_modules"><code class="docutils literal notranslate"><span class="pre">Bell.named_modules()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../models.html#calippo.models.bell.Bell.named_parameters"><code class="docutils literal notranslate"><span class="pre">Bell.named_parameters()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../models.html#calippo.models.bell.Bell.parameters"><code class="docutils literal notranslate"><span class="pre">Bell.parameters()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../models.html#calippo.models.bell.Bell.phases_from_U"><code class="docutils literal notranslate"><span class="pre">Bell.phases_from_U()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../models.html#calippo.models.bell.Bell.phases_from_currents"><code class="docutils literal notranslate"><span class="pre">Bell.phases_from_currents()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../models.html#calippo.models.bell.Bell.read_calibration"><code class="docutils literal notranslate"><span class="pre">Bell.read_calibration()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../models.html#calippo.models.bell.Bell.register_backward_hook"><code class="docutils literal notranslate"><span class="pre">Bell.register_backward_hook()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../models.html#calippo.models.bell.Bell.register_buffer"><code class="docutils literal notranslate"><span class="pre">Bell.register_buffer()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../models.html#calippo.models.bell.Bell.register_forward_hook"><code class="docutils literal notranslate"><span class="pre">Bell.register_forward_hook()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../models.html#calippo.models.bell.Bell.register_forward_pre_hook"><code class="docutils literal notranslate"><span class="pre">Bell.register_forward_pre_hook()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../models.html#calippo.models.bell.Bell.register_full_backward_hook"><code class="docutils literal notranslate"><span class="pre">Bell.register_full_backward_hook()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../models.html#calippo.models.bell.Bell.register_full_backward_pre_hook"><code class="docutils literal notranslate"><span class="pre">Bell.register_full_backward_pre_hook()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../models.html#calippo.models.bell.Bell.register_load_state_dict_post_hook"><code class="docutils literal notranslate"><span class="pre">Bell.register_load_state_dict_post_hook()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../models.html#calippo.models.bell.Bell.register_load_state_dict_pre_hook"><code class="docutils literal notranslate"><span class="pre">Bell.register_load_state_dict_pre_hook()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../models.html#calippo.models.bell.Bell.register_module"><code class="docutils literal notranslate"><span class="pre">Bell.register_module()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../models.html#calippo.models.bell.Bell.register_parameter"><code class="docutils literal notranslate"><span class="pre">Bell.register_parameter()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../models.html#calippo.models.bell.Bell.register_state_dict_post_hook"><code class="docutils literal notranslate"><span class="pre">Bell.register_state_dict_post_hook()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../models.html#calippo.models.bell.Bell.register_state_dict_pre_hook"><code class="docutils literal notranslate"><span class="pre">Bell.register_state_dict_pre_hook()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../models.html#calippo.models.bell.Bell.requires_grad_"><code class="docutils literal notranslate"><span class="pre">Bell.requires_grad_()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../models.html#calippo.models.bell.Bell.set_extra_state"><code class="docutils literal notranslate"><span class="pre">Bell.set_extra_state()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../models.html#calippo.models.bell.Bell.set_submodule"><code class="docutils literal notranslate"><span class="pre">Bell.set_submodule()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../models.html#calippo.models.bell.Bell.share_memory"><code class="docutils literal notranslate"><span class="pre">Bell.share_memory()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../models.html#calippo.models.bell.Bell.state_dict"><code class="docutils literal notranslate"><span class="pre">Bell.state_dict()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../models.html#calippo.models.bell.Bell.to"><code class="docutils literal notranslate"><span class="pre">Bell.to()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../models.html#calippo.models.bell.Bell.to_empty"><code class="docutils literal notranslate"><span class="pre">Bell.to_empty()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../models.html#calippo.models.bell.Bell.train"><code class="docutils literal notranslate"><span class="pre">Bell.train()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../models.html#calippo.models.bell.Bell.training"><code class="docutils literal notranslate"><span class="pre">Bell.training</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../models.html#calippo.models.bell.Bell.type"><code class="docutils literal notranslate"><span class="pre">Bell.type()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../models.html#calippo.models.bell.Bell.xpu"><code class="docutils literal notranslate"><span class="pre">Bell.xpu()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../models.html#calippo.models.bell.Bell.zero_grad"><code class="docutils literal notranslate"><span class="pre">Bell.zero_grad()</span></code></a></li>
+</ul>
+</li>
+<li class="toctree-l3"><a class="reference internal" href="../models.html#key-differences-from-clements">Key Differences from Clements</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../models.html#static-methods">Static Methods</a><ul>
+<li class="toctree-l4"><a class="reference internal" href="../generated/calippo.models.bell.Bell.bell_xtalk_sign.html">calippo.models.bell.Bell.bell_xtalk_sign</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../generated/calippo.models.bell.Bell.make_remap.html">calippo.models.bell.Bell.make_remap</a></li>
+</ul>
+</li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../models.html#clements-architecture">Clements Architecture</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../models.html#calippo.models.clements.Clements"><code class="docutils literal notranslate"><span class="pre">Clements</span></code></a><ul>
+<li class="toctree-l4"><a class="reference internal" href="../models.html#calippo.models.clements.Clements.T_destination"><code class="docutils literal notranslate"><span class="pre">Clements.T_destination</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../models.html#calippo.models.clements.Clements.U_from_phases"><code class="docutils literal notranslate"><span class="pre">Clements.U_from_phases()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../models.html#calippo.models.clements.Clements.add_module"><code class="docutils literal notranslate"><span class="pre">Clements.add_module()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../models.html#calippo.models.clements.Clements.apply"><code class="docutils literal notranslate"><span class="pre">Clements.apply()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../models.html#calippo.models.clements.Clements.bfloat16"><code class="docutils literal notranslate"><span class="pre">Clements.bfloat16()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../models.html#calippo.models.clements.Clements.buffers"><code class="docutils literal notranslate"><span class="pre">Clements.buffers()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../models.html#calippo.models.clements.Clements.call_super_init"><code class="docutils literal notranslate"><span class="pre">Clements.call_super_init</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../models.html#calippo.models.clements.Clements.children"><code class="docutils literal notranslate"><span class="pre">Clements.children()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../models.html#calippo.models.clements.Clements.clements_xtalk_sign"><code class="docutils literal notranslate"><span class="pre">Clements.clements_xtalk_sign()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../models.html#calippo.models.clements.Clements.compile"><code class="docutils literal notranslate"><span class="pre">Clements.compile()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../models.html#calippo.models.clements.Clements.cpu"><code class="docutils literal notranslate"><span class="pre">Clements.cpu()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../models.html#calippo.models.clements.Clements.cuda"><code class="docutils literal notranslate"><span class="pre">Clements.cuda()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../models.html#calippo.models.clements.Clements.currents_from_phases"><code class="docutils literal notranslate"><span class="pre">Clements.currents_from_phases()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../models.html#calippo.models.clements.Clements.decompose"><code class="docutils literal notranslate"><span class="pre">Clements.decompose()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../models.html#calippo.models.clements.Clements.device"><code class="docutils literal notranslate"><span class="pre">Clements.device</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../models.html#calippo.models.clements.Clements.double"><code class="docutils literal notranslate"><span class="pre">Clements.double()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../models.html#calippo.models.clements.Clements.dump_patches"><code class="docutils literal notranslate"><span class="pre">Clements.dump_patches</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../models.html#calippo.models.clements.Clements.eval"><code class="docutils literal notranslate"><span class="pre">Clements.eval()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../models.html#calippo.models.clements.Clements.export_calibration"><code class="docutils literal notranslate"><span class="pre">Clements.export_calibration()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../models.html#calippo.models.clements.Clements.extra_repr"><code class="docutils literal notranslate"><span class="pre">Clements.extra_repr()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../models.html#calippo.models.clements.Clements.float"><code class="docutils literal notranslate"><span class="pre">Clements.float()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../models.html#calippo.models.clements.Clements.forward"><code class="docutils literal notranslate"><span class="pre">Clements.forward()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../models.html#calippo.models.clements.Clements.get_buffer"><code class="docutils literal notranslate"><span class="pre">Clements.get_buffer()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../models.html#calippo.models.clements.Clements.get_extra_state"><code class="docutils literal notranslate"><span class="pre">Clements.get_extra_state()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../models.html#calippo.models.clements.Clements.get_parameter"><code class="docutils literal notranslate"><span class="pre">Clements.get_parameter()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../models.html#calippo.models.clements.Clements.get_submodule"><code class="docutils literal notranslate"><span class="pre">Clements.get_submodule()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../models.html#calippo.models.clements.Clements.half"><code class="docutils literal notranslate"><span class="pre">Clements.half()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../models.html#calippo.models.clements.Clements.ipu"><code class="docutils literal notranslate"><span class="pre">Clements.ipu()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../models.html#calippo.models.clements.Clements.load_calibration"><code class="docutils literal notranslate"><span class="pre">Clements.load_calibration()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../models.html#calippo.models.clements.Clements.load_state_dict"><code class="docutils literal notranslate"><span class="pre">Clements.load_state_dict()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../models.html#calippo.models.clements.Clements.minimize_currents"><code class="docutils literal notranslate"><span class="pre">Clements.minimize_currents()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../models.html#calippo.models.clements.Clements.modules"><code class="docutils literal notranslate"><span class="pre">Clements.modules()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../models.html#calippo.models.clements.Clements.mtia"><code class="docutils literal notranslate"><span class="pre">Clements.mtia()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../models.html#calippo.models.clements.Clements.mzi_matrix"><code class="docutils literal notranslate"><span class="pre">Clements.mzi_matrix()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../models.html#calippo.models.clements.Clements.mzi_matrix_dag"><code class="docutils literal notranslate"><span class="pre">Clements.mzi_matrix_dag()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../models.html#calippo.models.clements.Clements.n_mixing_layers"><code class="docutils literal notranslate"><span class="pre">Clements.n_mixing_layers</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../models.html#calippo.models.clements.Clements.named_buffers"><code class="docutils literal notranslate"><span class="pre">Clements.named_buffers()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../models.html#calippo.models.clements.Clements.named_children"><code class="docutils literal notranslate"><span class="pre">Clements.named_children()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../models.html#calippo.models.clements.Clements.named_modules"><code class="docutils literal notranslate"><span class="pre">Clements.named_modules()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../models.html#calippo.models.clements.Clements.named_parameters"><code class="docutils literal notranslate"><span class="pre">Clements.named_parameters()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../models.html#calippo.models.clements.Clements.parameters"><code class="docutils literal notranslate"><span class="pre">Clements.parameters()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../models.html#calippo.models.clements.Clements.phases_from_U"><code class="docutils literal notranslate"><span class="pre">Clements.phases_from_U()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../models.html#calippo.models.clements.Clements.phases_from_currents"><code class="docutils literal notranslate"><span class="pre">Clements.phases_from_currents()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../models.html#calippo.models.clements.Clements.read_calibration"><code class="docutils literal notranslate"><span class="pre">Clements.read_calibration()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../models.html#calippo.models.clements.Clements.register_backward_hook"><code class="docutils literal notranslate"><span class="pre">Clements.register_backward_hook()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../models.html#calippo.models.clements.Clements.register_buffer"><code class="docutils literal notranslate"><span class="pre">Clements.register_buffer()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../models.html#calippo.models.clements.Clements.register_forward_hook"><code class="docutils literal notranslate"><span class="pre">Clements.register_forward_hook()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../models.html#calippo.models.clements.Clements.register_forward_pre_hook"><code class="docutils literal notranslate"><span class="pre">Clements.register_forward_pre_hook()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../models.html#calippo.models.clements.Clements.register_full_backward_hook"><code class="docutils literal notranslate"><span class="pre">Clements.register_full_backward_hook()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../models.html#calippo.models.clements.Clements.register_full_backward_pre_hook"><code class="docutils literal notranslate"><span class="pre">Clements.register_full_backward_pre_hook()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../models.html#calippo.models.clements.Clements.register_load_state_dict_post_hook"><code class="docutils literal notranslate"><span class="pre">Clements.register_load_state_dict_post_hook()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../models.html#calippo.models.clements.Clements.register_load_state_dict_pre_hook"><code class="docutils literal notranslate"><span class="pre">Clements.register_load_state_dict_pre_hook()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../models.html#calippo.models.clements.Clements.register_module"><code class="docutils literal notranslate"><span class="pre">Clements.register_module()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../models.html#calippo.models.clements.Clements.register_parameter"><code class="docutils literal notranslate"><span class="pre">Clements.register_parameter()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../models.html#calippo.models.clements.Clements.register_state_dict_post_hook"><code class="docutils literal notranslate"><span class="pre">Clements.register_state_dict_post_hook()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../models.html#calippo.models.clements.Clements.register_state_dict_pre_hook"><code class="docutils literal notranslate"><span class="pre">Clements.register_state_dict_pre_hook()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../models.html#calippo.models.clements.Clements.requires_grad_"><code class="docutils literal notranslate"><span class="pre">Clements.requires_grad_()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../models.html#calippo.models.clements.Clements.set_extra_state"><code class="docutils literal notranslate"><span class="pre">Clements.set_extra_state()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../models.html#calippo.models.clements.Clements.set_submodule"><code class="docutils literal notranslate"><span class="pre">Clements.set_submodule()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../models.html#calippo.models.clements.Clements.share_memory"><code class="docutils literal notranslate"><span class="pre">Clements.share_memory()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../models.html#calippo.models.clements.Clements.state_dict"><code class="docutils literal notranslate"><span class="pre">Clements.state_dict()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../models.html#calippo.models.clements.Clements.to"><code class="docutils literal notranslate"><span class="pre">Clements.to()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../models.html#calippo.models.clements.Clements.to_empty"><code class="docutils literal notranslate"><span class="pre">Clements.to_empty()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../models.html#calippo.models.clements.Clements.train"><code class="docutils literal notranslate"><span class="pre">Clements.train()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../models.html#calippo.models.clements.Clements.training"><code class="docutils literal notranslate"><span class="pre">Clements.training</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../models.html#calippo.models.clements.Clements.type"><code class="docutils literal notranslate"><span class="pre">Clements.type()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../models.html#calippo.models.clements.Clements.xpu"><code class="docutils literal notranslate"><span class="pre">Clements.xpu()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../models.html#calippo.models.clements.Clements.zero_grad"><code class="docutils literal notranslate"><span class="pre">Clements.zero_grad()</span></code></a></li>
+</ul>
+</li>
+<li class="toctree-l3"><a class="reference internal" href="../models.html#key-characteristics">Key Characteristics</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../models.html#id1">Static Methods</a><ul>
+<li class="toctree-l4"><a class="reference internal" href="../generated/calippo.models.clements.Clements.clements_xtalk_sign.html">calippo.models.clements.Clements.clements_xtalk_sign</a></li>
+</ul>
+</li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../models.html#module-calippo.models.decomposition">Decomposition Module</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../models.html#classes">Classes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../models.html#calippo.models.decomposition.ClementsDecompositionMixin"><code class="docutils literal notranslate"><span class="pre">ClementsDecompositionMixin</span></code></a><ul>
+<li class="toctree-l4"><a class="reference internal" href="../models.html#calippo.models.decomposition.ClementsDecompositionMixin.decompose"><code class="docutils literal notranslate"><span class="pre">ClementsDecompositionMixin.decompose()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../models.html#calippo.models.decomposition.ClementsDecompositionMixin.mzi_matrix"><code class="docutils literal notranslate"><span class="pre">ClementsDecompositionMixin.mzi_matrix()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../models.html#calippo.models.decomposition.ClementsDecompositionMixin.mzi_matrix_dag"><code class="docutils literal notranslate"><span class="pre">ClementsDecompositionMixin.mzi_matrix_dag()</span></code></a></li>
+</ul>
+</li>
+<li class="toctree-l3"><a class="reference internal" href="../models.html#calippo.models.decomposition.MZIOp"><code class="docutils literal notranslate"><span class="pre">MZIOp</span></code></a><ul>
+<li class="toctree-l4"><a class="reference internal" href="../models.html#calippo.models.decomposition.MZIOp.index"><code class="docutils literal notranslate"><span class="pre">MZIOp.index</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../models.html#calippo.models.decomposition.MZIOp.theta"><code class="docutils literal notranslate"><span class="pre">MZIOp.theta</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../models.html#calippo.models.decomposition.MZIOp.phi"><code class="docutils literal notranslate"><span class="pre">MZIOp.phi</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../models.html#calippo.models.decomposition.MZIOp.sigma"><code class="docutils literal notranslate"><span class="pre">MZIOp.sigma</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../models.html#id0"><code class="docutils literal notranslate"><span class="pre">MZIOp.index</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../models.html#calippo.models.decomposition.MZIOp.m"><code class="docutils literal notranslate"><span class="pre">MZIOp.m</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../models.html#calippo.models.decomposition.MZIOp.n"><code class="docutils literal notranslate"><span class="pre">MZIOp.n</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../models.html#id2"><code class="docutils literal notranslate"><span class="pre">MZIOp.phi</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../models.html#id3"><code class="docutils literal notranslate"><span class="pre">MZIOp.sigma</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../models.html#id4"><code class="docutils literal notranslate"><span class="pre">MZIOp.theta</span></code></a></li>
+</ul>
+</li>
+<li class="toctree-l3"><a class="reference internal" href="../models.html#mzi-matrix-conventions">MZI Matrix Conventions</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../models.html#decomposition-algorithm">Decomposition Algorithm</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../models.html#architecture-comparison">Architecture Comparison</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../models.html#choosing-an-architecture">Choosing an Architecture</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../calibration.html">Calibration Pipeline</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../calibration.html#module-structure">Module Structure</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../calibration.html#configuration">Configuration</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../calibration.html#calippo.calibration.TrainingConfig"><code class="docutils literal notranslate"><span class="pre">TrainingConfig</span></code></a><ul>
+<li class="toctree-l4"><a class="reference internal" href="../calibration.html#calippo.calibration.TrainingConfig.check_interval"><code class="docutils literal notranslate"><span class="pre">TrainingConfig.check_interval</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../calibration.html#calippo.calibration.TrainingConfig.checkpoint_dir"><code class="docutils literal notranslate"><span class="pre">TrainingConfig.checkpoint_dir</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../calibration.html#calippo.calibration.TrainingConfig.checkpoint_interval"><code class="docutils literal notranslate"><span class="pre">TrainingConfig.checkpoint_interval</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../calibration.html#calippo.calibration.TrainingConfig.current_2pi"><code class="docutils literal notranslate"><span class="pre">TrainingConfig.current_2pi</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../calibration.html#calippo.calibration.TrainingConfig.escape_patience"><code class="docutils literal notranslate"><span class="pre">TrainingConfig.escape_patience</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../calibration.html#calippo.calibration.TrainingConfig.fidelity_weight"><code class="docutils literal notranslate"><span class="pre">TrainingConfig.fidelity_weight</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../calibration.html#calippo.calibration.TrainingConfig.grad_clip_norm"><code class="docutils literal notranslate"><span class="pre">TrainingConfig.grad_clip_norm</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../calibration.html#calippo.calibration.TrainingConfig.initial_lr"><code class="docutils literal notranslate"><span class="pre">TrainingConfig.initial_lr</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../calibration.html#calippo.calibration.TrainingConfig.loss"><code class="docutils literal notranslate"><span class="pre">TrainingConfig.loss</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../calibration.html#calippo.calibration.TrainingConfig.lr_scheduler_factor"><code class="docutils literal notranslate"><span class="pre">TrainingConfig.lr_scheduler_factor</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../calibration.html#calippo.calibration.TrainingConfig.lr_scheduler_patience"><code class="docutils literal notranslate"><span class="pre">TrainingConfig.lr_scheduler_patience</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../calibration.html#calippo.calibration.TrainingConfig.max_epochs"><code class="docutils literal notranslate"><span class="pre">TrainingConfig.max_epochs</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../calibration.html#calippo.calibration.TrainingConfig.max_escape_attempts"><code class="docutils literal notranslate"><span class="pre">TrainingConfig.max_escape_attempts</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../calibration.html#calippo.calibration.TrainingConfig.max_lr"><code class="docutils literal notranslate"><span class="pre">TrainingConfig.max_lr</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../calibration.html#calippo.calibration.TrainingConfig.min_loss_rel_delta"><code class="docutils literal notranslate"><span class="pre">TrainingConfig.min_loss_rel_delta</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../calibration.html#calippo.calibration.TrainingConfig.nl_unfreeze_fid"><code class="docutils literal notranslate"><span class="pre">TrainingConfig.nl_unfreeze_fid</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../calibration.html#calippo.calibration.TrainingConfig.optimizer"><code class="docutils literal notranslate"><span class="pre">TrainingConfig.optimizer</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../calibration.html#calippo.calibration.TrainingConfig.seed"><code class="docutils literal notranslate"><span class="pre">TrainingConfig.seed</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../calibration.html#calippo.calibration.TrainingConfig.sigma_unfreeze_fid"><code class="docutils literal notranslate"><span class="pre">TrainingConfig.sigma_unfreeze_fid</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../calibration.html#calippo.calibration.TrainingConfig.target_fidelity"><code class="docutils literal notranslate"><span class="pre">TrainingConfig.target_fidelity</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../calibration.html#calippo.calibration.TrainingConfig.train_ratio"><code class="docutils literal notranslate"><span class="pre">TrainingConfig.train_ratio</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../calibration.html#calippo.calibration.TrainingConfig.use_amp"><code class="docutils literal notranslate"><span class="pre">TrainingConfig.use_amp</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../calibration.html#calippo.calibration.TrainingConfig.xt_check_interval"><code class="docutils literal notranslate"><span class="pre">TrainingConfig.xt_check_interval</span></code></a></li>
+</ul>
+</li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../calibration.html#training-pipeline">Training Pipeline</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../calibration.html#calippo.calibration.TrainingPipeline"><code class="docutils literal notranslate"><span class="pre">TrainingPipeline</span></code></a><ul>
+<li class="toctree-l4"><a class="reference internal" href="../calibration.html#calippo.calibration.TrainingPipeline.plot_training_results"><code class="docutils literal notranslate"><span class="pre">TrainingPipeline.plot_training_results()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../calibration.html#calippo.calibration.TrainingPipeline.run"><code class="docutils literal notranslate"><span class="pre">TrainingPipeline.run()</span></code></a></li>
+</ul>
+</li>
+<li class="toctree-l3"><a class="reference internal" href="../calibration.html#usage-example">Usage Example</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../calibration.html#physics-informed-initialization">Physics-Informed Initialization</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../calibration.html#lr-finder">LR Finder</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../calibration.html#calippo.calibration.lr_finder"><code class="docutils literal notranslate"><span class="pre">lr_finder()</span></code></a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../calibration.html#curriculum-learning">Curriculum Learning</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../calibration.html#crosstalk-manager">Crosstalk Manager</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../calibration.html#calippo.calibration.CrosstalkManager"><code class="docutils literal notranslate"><span class="pre">CrosstalkManager</span></code></a><ul>
+<li class="toctree-l4"><a class="reference internal" href="../calibration.html#calippo.calibration.CrosstalkManager.ABS_DIAG_MIN"><code class="docutils literal notranslate"><span class="pre">CrosstalkManager.ABS_DIAG_MIN</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../calibration.html#calippo.calibration.CrosstalkManager.ABS_OFFDIAG_MAX"><code class="docutils literal notranslate"><span class="pre">CrosstalkManager.ABS_OFFDIAG_MAX</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../calibration.html#calippo.calibration.CrosstalkManager.DIAG_TOLERANCE"><code class="docutils literal notranslate"><span class="pre">CrosstalkManager.DIAG_TOLERANCE</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../calibration.html#calippo.calibration.CrosstalkManager.MIN_VIOLATIONS"><code class="docutils literal notranslate"><span class="pre">CrosstalkManager.MIN_VIOLATIONS</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../calibration.html#calippo.calibration.CrosstalkManager.OFFDIAG_LIMIT"><code class="docutils literal notranslate"><span class="pre">CrosstalkManager.OFFDIAG_LIMIT</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../calibration.html#calippo.calibration.CrosstalkManager.OFFDIAG_RESET"><code class="docutils literal notranslate"><span class="pre">CrosstalkManager.OFFDIAG_RESET</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../calibration.html#calippo.calibration.CrosstalkManager.analyze_anomalies"><code class="docutils literal notranslate"><span class="pre">CrosstalkManager.analyze_anomalies()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../calibration.html#calippo.calibration.CrosstalkManager.reset_anomalies"><code class="docutils literal notranslate"><span class="pre">CrosstalkManager.reset_anomalies()</span></code></a></li>
+</ul>
+</li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../calibration.html#trainer">Trainer</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../calibration.html#calippo.calibration.Trainer"><code class="docutils literal notranslate"><span class="pre">Trainer</span></code></a><ul>
+<li class="toctree-l4"><a class="reference internal" href="../calibration.html#calippo.calibration.Trainer.evaluate"><code class="docutils literal notranslate"><span class="pre">Trainer.evaluate()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../calibration.html#calippo.calibration.Trainer.init_optimizer"><code class="docutils literal notranslate"><span class="pre">Trainer.init_optimizer()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../calibration.html#calippo.calibration.Trainer.train_one_epoch"><code class="docutils literal notranslate"><span class="pre">Trainer.train_one_epoch()</span></code></a></li>
+</ul>
+</li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../calibration.html#data-loading">Data Loading</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../calibration.html#calippo.calibration.load_data"><code class="docutils literal notranslate"><span class="pre">load_data()</span></code></a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../calibration.html#checkpointing">Checkpointing</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../calibration.html#plotting-results">Plotting Results</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../calibration.html#id0"><code class="docutils literal notranslate"><span class="pre">TrainingPipeline.plot_training_results()</span></code></a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../calibration.html#calibration-file-format">Calibration File Format</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../tools.html">Tools</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../tools.html#module-calippo.tools">Module Overview</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../tools.html#calippo.tools.amplitude_fidelity"><code class="docutils literal notranslate"><span class="pre">amplitude_fidelity()</span></code></a></li>
+<li class="toctree-l3"><a class="reference internal" href="../tools.html#calippo.tools.fidelity"><code class="docutils literal notranslate"><span class="pre">fidelity()</span></code></a></li>
+<li class="toctree-l3"><a class="reference internal" href="../tools.html#calippo.tools.get_device"><code class="docutils literal notranslate"><span class="pre">get_device()</span></code></a></li>
+<li class="toctree-l3"><a class="reference internal" href="../tools.html#calippo.tools.get_haar_unitary"><code class="docutils literal notranslate"><span class="pre">get_haar_unitary()</span></code></a></li>
+<li class="toctree-l3"><a class="reference internal" href="../tools.html#calippo.tools.make_real_border"><code class="docutils literal notranslate"><span class="pre">make_real_border()</span></code></a></li>
+<li class="toctree-l3"><a class="reference internal" href="../tools.html#calippo.tools.sinkhorn"><code class="docutils literal notranslate"><span class="pre">sinkhorn()</span></code></a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../tools.html#device-management">Device Management</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../tools.html#id0"><code class="docutils literal notranslate"><span class="pre">get_device()</span></code></a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../tools.html#matrix-normalization">Matrix Normalization</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../tools.html#id1"><code class="docutils literal notranslate"><span class="pre">sinkhorn()</span></code></a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../tools.html#fidelity-metrics">Fidelity Metrics</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../tools.html#id2"><code class="docutils literal notranslate"><span class="pre">fidelity()</span></code></a></li>
+<li class="toctree-l3"><a class="reference internal" href="../tools.html#id3"><code class="docutils literal notranslate"><span class="pre">amplitude_fidelity()</span></code></a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../tools.html#real-border-transformation">Real Border Transformation</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../tools.html#id4"><code class="docutils literal notranslate"><span class="pre">make_real_border()</span></code></a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../tools.html#random-unitary-generation">Random Unitary Generation</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../tools.html#id5"><code class="docutils literal notranslate"><span class="pre">get_haar_unitary()</span></code></a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../tools.html#synthetic-data-generation">Synthetic Data Generation</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../tools.html#functions">Functions</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../tools.html#calippo.simulation.generate_random_calibration"><code class="docutils literal notranslate"><span class="pre">generate_random_calibration()</span></code></a></li>
+<li class="toctree-l3"><a class="reference internal" href="../tools.html#calippo.simulation.generate_random_currents"><code class="docutils literal notranslate"><span class="pre">generate_random_currents()</span></code></a></li>
+<li class="toctree-l3"><a class="reference internal" href="../tools.html#random-calibration">Random Calibration</a><ul>
+<li class="toctree-l4"><a class="reference internal" href="../tools.html#id6"><code class="docutils literal notranslate"><span class="pre">generate_random_calibration()</span></code></a></li>
+</ul>
+</li>
+<li class="toctree-l3"><a class="reference internal" href="../tools.html#random-currents">Random Currents</a><ul>
+<li class="toctree-l4"><a class="reference internal" href="../tools.html#id7"><code class="docutils literal notranslate"><span class="pre">generate_random_currents()</span></code></a></li>
+</ul>
+</li>
+<li class="toctree-l3"><a class="reference internal" href="../tools.html#complete-synthetic-dataset-generation">Complete Synthetic Dataset Generation</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../tools.html#common-workflows">Common Workflows</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../tools.html#preprocessing-experimental-data">Preprocessing Experimental Data</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../tools.html#evaluating-model-quality">Evaluating Model Quality</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../tools.html#visualizing-cross-talk-matrix">Visualizing Cross-Talk Matrix</a></li>
+</ul>
+</li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../control.html">Hardware Control</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../control.html#requirements">Requirements</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../control.html#universalphotonicprocessor">UniversalPhotonicProcessor</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../control.html#calippo.control.UniversalPhotonicProcessor"><code class="docutils literal notranslate"><span class="pre">UniversalPhotonicProcessor</span></code></a><ul>
+<li class="toctree-l4"><a class="reference internal" href="../control.html#calippo.control.UniversalPhotonicProcessor.close"><code class="docutils literal notranslate"><span class="pre">UniversalPhotonicProcessor.close()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../control.html#calippo.control.UniversalPhotonicProcessor.measure_power_matrix"><code class="docutils literal notranslate"><span class="pre">UniversalPhotonicProcessor.measure_power_matrix()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../control.html#calippo.control.UniversalPhotonicProcessor.measure_shifter_resistances"><code class="docutils literal notranslate"><span class="pre">UniversalPhotonicProcessor.measure_shifter_resistances()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../control.html#calippo.control.UniversalPhotonicProcessor.measure_unitary_matrix"><code class="docutils literal notranslate"><span class="pre">UniversalPhotonicProcessor.measure_unitary_matrix()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../control.html#calippo.control.UniversalPhotonicProcessor.set_all_zero"><code class="docutils literal notranslate"><span class="pre">UniversalPhotonicProcessor.set_all_zero()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../control.html#calippo.control.UniversalPhotonicProcessor.set_shifter_currents"><code class="docutils literal notranslate"><span class="pre">UniversalPhotonicProcessor.set_shifter_currents()</span></code></a></li>
+</ul>
+</li>
+<li class="toctree-l3"><a class="reference internal" href="../control.html#initialization">Initialization</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../control.html#digital-twin-access">Digital Twin Access</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../control.html#optical-measurements">Optical Measurements</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../control.html#power-matrix-measurement">Power Matrix Measurement</a><ul>
+<li class="toctree-l4"><a class="reference internal" href="../control.html#id0"><code class="docutils literal notranslate"><span class="pre">UniversalPhotonicProcessor.measure_power_matrix()</span></code></a></li>
+</ul>
+</li>
+<li class="toctree-l3"><a class="reference internal" href="../control.html#unitary-matrix-measurement">Unitary Matrix Measurement</a><ul>
+<li class="toctree-l4"><a class="reference internal" href="../control.html#id1"><code class="docutils literal notranslate"><span class="pre">UniversalPhotonicProcessor.measure_unitary_matrix()</span></code></a></li>
+</ul>
+</li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../control.html#electrical-characterization">Electrical Characterization</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../control.html#shifter-resistance-measurement">Shifter Resistance Measurement</a><ul>
+<li class="toctree-l4"><a class="reference internal" href="../control.html#id2"><code class="docutils literal notranslate"><span class="pre">UniversalPhotonicProcessor.measure_shifter_resistances()</span></code></a></li>
+</ul>
+</li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../control.html#current-control">Current Control</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../control.html#apply-currents">Apply Currents</a><ul>
+<li class="toctree-l4"><a class="reference internal" href="../control.html#id3"><code class="docutils literal notranslate"><span class="pre">UniversalPhotonicProcessor.set_shifter_currents()</span></code></a></li>
+</ul>
+</li>
+<li class="toctree-l3"><a class="reference internal" href="../control.html#zero-all-currents">Zero All Currents</a><ul>
+<li class="toctree-l4"><a class="reference internal" href="../control.html#id4"><code class="docutils literal notranslate"><span class="pre">UniversalPhotonicProcessor.set_all_zero()</span></code></a></li>
+</ul>
+</li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../control.html#resource-management">Resource Management</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../control.html#id5"><code class="docutils literal notranslate"><span class="pre">UniversalPhotonicProcessor.close()</span></code></a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../control.html#complete-characterization-workflow">Complete Characterization Workflow</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../control.html#calibration-data-acquisition">Calibration Data Acquisition</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../control.html#troubleshooting">Troubleshooting</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../control.html#common-issues">Common Issues</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../control.html#device-mapping">Device Mapping</a></li>
+</ul>
+</li>
+</ul>
+</li>
+</ul>
+<p class="caption" role="heading"><span class="caption-text">API Reference</span></p>
+<ul>
+<li class="toctree-l1"><a class="reference internal" href="../api/models.html">API Reference: calippo.models</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../api/models.html#calippo.models.Bell"><code class="docutils literal notranslate"><span class="pre">Bell</span></code></a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../api/models.html#calippo.models.Bell.bell_xtalk_sign"><code class="docutils literal notranslate"><span class="pre">Bell.bell_xtalk_sign()</span></code></a></li>
+<li class="toctree-l3"><a class="reference internal" href="../api/models.html#calippo.models.Bell.make_remap"><code class="docutils literal notranslate"><span class="pre">Bell.make_remap()</span></code></a></li>
+<li class="toctree-l3"><a class="reference internal" href="../api/models.html#calippo.models.Bell.n_mixing_layers"><code class="docutils literal notranslate"><span class="pre">Bell.n_mixing_layers</span></code></a></li>
+<li class="toctree-l3"><a class="reference internal" href="../api/models.html#calippo.models.Bell.phases_from_U"><code class="docutils literal notranslate"><span class="pre">Bell.phases_from_U()</span></code></a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../api/models.html#calippo.models.Clements"><code class="docutils literal notranslate"><span class="pre">Clements</span></code></a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../api/models.html#calippo.models.Clements.clements_xtalk_sign"><code class="docutils literal notranslate"><span class="pre">Clements.clements_xtalk_sign()</span></code></a></li>
+<li class="toctree-l3"><a class="reference internal" href="../api/models.html#calippo.models.Clements.n_mixing_layers"><code class="docutils literal notranslate"><span class="pre">Clements.n_mixing_layers</span></code></a></li>
+<li class="toctree-l3"><a class="reference internal" href="../api/models.html#calippo.models.Clements.phases_from_U"><code class="docutils literal notranslate"><span class="pre">Clements.phases_from_U()</span></code></a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../api/models.html#calippo.models.Mesh"><code class="docutils literal notranslate"><span class="pre">Mesh</span></code></a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../api/models.html#calippo.models.Mesh.U_from_phases"><code class="docutils literal notranslate"><span class="pre">Mesh.U_from_phases()</span></code></a></li>
+<li class="toctree-l3"><a class="reference internal" href="../api/models.html#calippo.models.Mesh.currents_from_phases"><code class="docutils literal notranslate"><span class="pre">Mesh.currents_from_phases()</span></code></a></li>
+<li class="toctree-l3"><a class="reference internal" href="../api/models.html#calippo.models.Mesh.device"><code class="docutils literal notranslate"><span class="pre">Mesh.device</span></code></a></li>
+<li class="toctree-l3"><a class="reference internal" href="../api/models.html#calippo.models.Mesh.export_calibration"><code class="docutils literal notranslate"><span class="pre">Mesh.export_calibration()</span></code></a></li>
+<li class="toctree-l3"><a class="reference internal" href="../api/models.html#calippo.models.Mesh.forward"><code class="docutils literal notranslate"><span class="pre">Mesh.forward()</span></code></a></li>
+<li class="toctree-l3"><a class="reference internal" href="../api/models.html#calippo.models.Mesh.load_calibration"><code class="docutils literal notranslate"><span class="pre">Mesh.load_calibration()</span></code></a></li>
+<li class="toctree-l3"><a class="reference internal" href="../api/models.html#calippo.models.Mesh.minimize_currents"><code class="docutils literal notranslate"><span class="pre">Mesh.minimize_currents()</span></code></a></li>
+<li class="toctree-l3"><a class="reference internal" href="../api/models.html#calippo.models.Mesh.n_mixing_layers"><code class="docutils literal notranslate"><span class="pre">Mesh.n_mixing_layers</span></code></a></li>
+<li class="toctree-l3"><a class="reference internal" href="../api/models.html#calippo.models.Mesh.phases_from_U"><code class="docutils literal notranslate"><span class="pre">Mesh.phases_from_U()</span></code></a></li>
+<li class="toctree-l3"><a class="reference internal" href="../api/models.html#calippo.models.Mesh.phases_from_currents"><code class="docutils literal notranslate"><span class="pre">Mesh.phases_from_currents()</span></code></a></li>
+<li class="toctree-l3"><a class="reference internal" href="../api/models.html#calippo.models.Mesh.read_calibration"><code class="docutils literal notranslate"><span class="pre">Mesh.read_calibration()</span></code></a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../api/models.html#mesh-base-class">Mesh (Base Class)</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../api/models.html#id0"><code class="docutils literal notranslate"><span class="pre">Mesh</span></code></a><ul>
+<li class="toctree-l4"><a class="reference internal" href="../api/models.html#calippo.models.Mesh.T_destination"><code class="docutils literal notranslate"><span class="pre">Mesh.T_destination</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/models.html#id1"><code class="docutils literal notranslate"><span class="pre">Mesh.U_from_phases()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/models.html#calippo.models.Mesh.add_module"><code class="docutils literal notranslate"><span class="pre">Mesh.add_module()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/models.html#calippo.models.Mesh.apply"><code class="docutils literal notranslate"><span class="pre">Mesh.apply()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/models.html#calippo.models.Mesh.bfloat16"><code class="docutils literal notranslate"><span class="pre">Mesh.bfloat16()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/models.html#calippo.models.Mesh.buffers"><code class="docutils literal notranslate"><span class="pre">Mesh.buffers()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/models.html#calippo.models.Mesh.call_super_init"><code class="docutils literal notranslate"><span class="pre">Mesh.call_super_init</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/models.html#calippo.models.Mesh.children"><code class="docutils literal notranslate"><span class="pre">Mesh.children()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/models.html#calippo.models.Mesh.compile"><code class="docutils literal notranslate"><span class="pre">Mesh.compile()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/models.html#calippo.models.Mesh.cpu"><code class="docutils literal notranslate"><span class="pre">Mesh.cpu()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/models.html#calippo.models.Mesh.cuda"><code class="docutils literal notranslate"><span class="pre">Mesh.cuda()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/models.html#id2"><code class="docutils literal notranslate"><span class="pre">Mesh.currents_from_phases()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/models.html#calippo.models.Mesh.decompose"><code class="docutils literal notranslate"><span class="pre">Mesh.decompose()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/models.html#id3"><code class="docutils literal notranslate"><span class="pre">Mesh.device</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/models.html#calippo.models.Mesh.double"><code class="docutils literal notranslate"><span class="pre">Mesh.double()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/models.html#calippo.models.Mesh.dump_patches"><code class="docutils literal notranslate"><span class="pre">Mesh.dump_patches</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/models.html#calippo.models.Mesh.eval"><code class="docutils literal notranslate"><span class="pre">Mesh.eval()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/models.html#id4"><code class="docutils literal notranslate"><span class="pre">Mesh.export_calibration()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/models.html#calippo.models.Mesh.extra_repr"><code class="docutils literal notranslate"><span class="pre">Mesh.extra_repr()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/models.html#calippo.models.Mesh.float"><code class="docutils literal notranslate"><span class="pre">Mesh.float()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/models.html#id5"><code class="docutils literal notranslate"><span class="pre">Mesh.forward()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/models.html#calippo.models.Mesh.get_buffer"><code class="docutils literal notranslate"><span class="pre">Mesh.get_buffer()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/models.html#calippo.models.Mesh.get_extra_state"><code class="docutils literal notranslate"><span class="pre">Mesh.get_extra_state()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/models.html#calippo.models.Mesh.get_parameter"><code class="docutils literal notranslate"><span class="pre">Mesh.get_parameter()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/models.html#calippo.models.Mesh.get_submodule"><code class="docutils literal notranslate"><span class="pre">Mesh.get_submodule()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/models.html#calippo.models.Mesh.half"><code class="docutils literal notranslate"><span class="pre">Mesh.half()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/models.html#calippo.models.Mesh.ipu"><code class="docutils literal notranslate"><span class="pre">Mesh.ipu()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/models.html#id6"><code class="docutils literal notranslate"><span class="pre">Mesh.load_calibration()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/models.html#calippo.models.Mesh.load_state_dict"><code class="docutils literal notranslate"><span class="pre">Mesh.load_state_dict()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/models.html#calippo.models.Mesh.modules"><code class="docutils literal notranslate"><span class="pre">Mesh.modules()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/models.html#calippo.models.Mesh.mtia"><code class="docutils literal notranslate"><span class="pre">Mesh.mtia()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/models.html#calippo.models.Mesh.mzi_matrix"><code class="docutils literal notranslate"><span class="pre">Mesh.mzi_matrix()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/models.html#calippo.models.Mesh.mzi_matrix_dag"><code class="docutils literal notranslate"><span class="pre">Mesh.mzi_matrix_dag()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/models.html#id7"><code class="docutils literal notranslate"><span class="pre">Mesh.n_mixing_layers</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/models.html#calippo.models.Mesh.named_buffers"><code class="docutils literal notranslate"><span class="pre">Mesh.named_buffers()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/models.html#calippo.models.Mesh.named_children"><code class="docutils literal notranslate"><span class="pre">Mesh.named_children()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/models.html#calippo.models.Mesh.named_modules"><code class="docutils literal notranslate"><span class="pre">Mesh.named_modules()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/models.html#calippo.models.Mesh.named_parameters"><code class="docutils literal notranslate"><span class="pre">Mesh.named_parameters()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/models.html#calippo.models.Mesh.parameters"><code class="docutils literal notranslate"><span class="pre">Mesh.parameters()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/models.html#id8"><code class="docutils literal notranslate"><span class="pre">Mesh.phases_from_U()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/models.html#id9"><code class="docutils literal notranslate"><span class="pre">Mesh.phases_from_currents()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/models.html#id10"><code class="docutils literal notranslate"><span class="pre">Mesh.read_calibration()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/models.html#calippo.models.Mesh.register_backward_hook"><code class="docutils literal notranslate"><span class="pre">Mesh.register_backward_hook()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/models.html#calippo.models.Mesh.register_buffer"><code class="docutils literal notranslate"><span class="pre">Mesh.register_buffer()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/models.html#calippo.models.Mesh.register_forward_hook"><code class="docutils literal notranslate"><span class="pre">Mesh.register_forward_hook()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/models.html#calippo.models.Mesh.register_forward_pre_hook"><code class="docutils literal notranslate"><span class="pre">Mesh.register_forward_pre_hook()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/models.html#calippo.models.Mesh.register_full_backward_hook"><code class="docutils literal notranslate"><span class="pre">Mesh.register_full_backward_hook()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/models.html#calippo.models.Mesh.register_full_backward_pre_hook"><code class="docutils literal notranslate"><span class="pre">Mesh.register_full_backward_pre_hook()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/models.html#calippo.models.Mesh.register_load_state_dict_post_hook"><code class="docutils literal notranslate"><span class="pre">Mesh.register_load_state_dict_post_hook()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/models.html#calippo.models.Mesh.register_load_state_dict_pre_hook"><code class="docutils literal notranslate"><span class="pre">Mesh.register_load_state_dict_pre_hook()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/models.html#calippo.models.Mesh.register_module"><code class="docutils literal notranslate"><span class="pre">Mesh.register_module()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/models.html#calippo.models.Mesh.register_parameter"><code class="docutils literal notranslate"><span class="pre">Mesh.register_parameter()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/models.html#calippo.models.Mesh.register_state_dict_post_hook"><code class="docutils literal notranslate"><span class="pre">Mesh.register_state_dict_post_hook()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/models.html#calippo.models.Mesh.register_state_dict_pre_hook"><code class="docutils literal notranslate"><span class="pre">Mesh.register_state_dict_pre_hook()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/models.html#calippo.models.Mesh.requires_grad_"><code class="docutils literal notranslate"><span class="pre">Mesh.requires_grad_()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/models.html#calippo.models.Mesh.set_extra_state"><code class="docutils literal notranslate"><span class="pre">Mesh.set_extra_state()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/models.html#calippo.models.Mesh.set_submodule"><code class="docutils literal notranslate"><span class="pre">Mesh.set_submodule()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/models.html#calippo.models.Mesh.share_memory"><code class="docutils literal notranslate"><span class="pre">Mesh.share_memory()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/models.html#calippo.models.Mesh.state_dict"><code class="docutils literal notranslate"><span class="pre">Mesh.state_dict()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/models.html#calippo.models.Mesh.to"><code class="docutils literal notranslate"><span class="pre">Mesh.to()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/models.html#calippo.models.Mesh.to_empty"><code class="docutils literal notranslate"><span class="pre">Mesh.to_empty()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/models.html#calippo.models.Mesh.train"><code class="docutils literal notranslate"><span class="pre">Mesh.train()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/models.html#calippo.models.Mesh.training"><code class="docutils literal notranslate"><span class="pre">Mesh.training</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/models.html#calippo.models.Mesh.type"><code class="docutils literal notranslate"><span class="pre">Mesh.type()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/models.html#calippo.models.Mesh.xpu"><code class="docutils literal notranslate"><span class="pre">Mesh.xpu()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/models.html#calippo.models.Mesh.zero_grad"><code class="docutils literal notranslate"><span class="pre">Mesh.zero_grad()</span></code></a></li>
+</ul>
+</li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../api/models.html#bell">Bell</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../api/models.html#id11"><code class="docutils literal notranslate"><span class="pre">Bell</span></code></a><ul>
+<li class="toctree-l4"><a class="reference internal" href="../api/models.html#calippo.models.Bell.T_destination"><code class="docutils literal notranslate"><span class="pre">Bell.T_destination</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/models.html#calippo.models.Bell.U_from_phases"><code class="docutils literal notranslate"><span class="pre">Bell.U_from_phases()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/models.html#calippo.models.Bell.add_module"><code class="docutils literal notranslate"><span class="pre">Bell.add_module()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/models.html#calippo.models.Bell.apply"><code class="docutils literal notranslate"><span class="pre">Bell.apply()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/models.html#id12"><code class="docutils literal notranslate"><span class="pre">Bell.bell_xtalk_sign()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/models.html#calippo.models.Bell.bfloat16"><code class="docutils literal notranslate"><span class="pre">Bell.bfloat16()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/models.html#calippo.models.Bell.buffers"><code class="docutils literal notranslate"><span class="pre">Bell.buffers()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/models.html#calippo.models.Bell.call_super_init"><code class="docutils literal notranslate"><span class="pre">Bell.call_super_init</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/models.html#calippo.models.Bell.children"><code class="docutils literal notranslate"><span class="pre">Bell.children()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/models.html#calippo.models.Bell.compile"><code class="docutils literal notranslate"><span class="pre">Bell.compile()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/models.html#calippo.models.Bell.cpu"><code class="docutils literal notranslate"><span class="pre">Bell.cpu()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/models.html#calippo.models.Bell.cuda"><code class="docutils literal notranslate"><span class="pre">Bell.cuda()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/models.html#calippo.models.Bell.currents_from_phases"><code class="docutils literal notranslate"><span class="pre">Bell.currents_from_phases()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/models.html#calippo.models.Bell.decompose"><code class="docutils literal notranslate"><span class="pre">Bell.decompose()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/models.html#calippo.models.Bell.device"><code class="docutils literal notranslate"><span class="pre">Bell.device</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/models.html#calippo.models.Bell.double"><code class="docutils literal notranslate"><span class="pre">Bell.double()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/models.html#calippo.models.Bell.dump_patches"><code class="docutils literal notranslate"><span class="pre">Bell.dump_patches</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/models.html#calippo.models.Bell.eval"><code class="docutils literal notranslate"><span class="pre">Bell.eval()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/models.html#calippo.models.Bell.export_calibration"><code class="docutils literal notranslate"><span class="pre">Bell.export_calibration()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/models.html#calippo.models.Bell.extra_repr"><code class="docutils literal notranslate"><span class="pre">Bell.extra_repr()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/models.html#calippo.models.Bell.float"><code class="docutils literal notranslate"><span class="pre">Bell.float()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/models.html#calippo.models.Bell.forward"><code class="docutils literal notranslate"><span class="pre">Bell.forward()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/models.html#calippo.models.Bell.get_buffer"><code class="docutils literal notranslate"><span class="pre">Bell.get_buffer()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/models.html#calippo.models.Bell.get_extra_state"><code class="docutils literal notranslate"><span class="pre">Bell.get_extra_state()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/models.html#calippo.models.Bell.get_parameter"><code class="docutils literal notranslate"><span class="pre">Bell.get_parameter()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/models.html#calippo.models.Bell.get_submodule"><code class="docutils literal notranslate"><span class="pre">Bell.get_submodule()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/models.html#calippo.models.Bell.half"><code class="docutils literal notranslate"><span class="pre">Bell.half()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/models.html#calippo.models.Bell.ipu"><code class="docutils literal notranslate"><span class="pre">Bell.ipu()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/models.html#calippo.models.Bell.load_calibration"><code class="docutils literal notranslate"><span class="pre">Bell.load_calibration()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/models.html#calippo.models.Bell.load_state_dict"><code class="docutils literal notranslate"><span class="pre">Bell.load_state_dict()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/models.html#id13"><code class="docutils literal notranslate"><span class="pre">Bell.make_remap()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/models.html#calippo.models.Bell.minimize_currents"><code class="docutils literal notranslate"><span class="pre">Bell.minimize_currents()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/models.html#calippo.models.Bell.modules"><code class="docutils literal notranslate"><span class="pre">Bell.modules()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/models.html#calippo.models.Bell.mtia"><code class="docutils literal notranslate"><span class="pre">Bell.mtia()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/models.html#calippo.models.Bell.mzi_matrix"><code class="docutils literal notranslate"><span class="pre">Bell.mzi_matrix()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/models.html#calippo.models.Bell.mzi_matrix_dag"><code class="docutils literal notranslate"><span class="pre">Bell.mzi_matrix_dag()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/models.html#id17"><code class="docutils literal notranslate"><span class="pre">Bell.n_mixing_layers</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/models.html#calippo.models.Bell.named_buffers"><code class="docutils literal notranslate"><span class="pre">Bell.named_buffers()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/models.html#calippo.models.Bell.named_children"><code class="docutils literal notranslate"><span class="pre">Bell.named_children()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/models.html#calippo.models.Bell.named_modules"><code class="docutils literal notranslate"><span class="pre">Bell.named_modules()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/models.html#calippo.models.Bell.named_parameters"><code class="docutils literal notranslate"><span class="pre">Bell.named_parameters()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/models.html#calippo.models.Bell.parameters"><code class="docutils literal notranslate"><span class="pre">Bell.parameters()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/models.html#id18"><code class="docutils literal notranslate"><span class="pre">Bell.phases_from_U()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/models.html#calippo.models.Bell.phases_from_currents"><code class="docutils literal notranslate"><span class="pre">Bell.phases_from_currents()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/models.html#calippo.models.Bell.read_calibration"><code class="docutils literal notranslate"><span class="pre">Bell.read_calibration()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/models.html#calippo.models.Bell.register_backward_hook"><code class="docutils literal notranslate"><span class="pre">Bell.register_backward_hook()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/models.html#calippo.models.Bell.register_buffer"><code class="docutils literal notranslate"><span class="pre">Bell.register_buffer()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/models.html#calippo.models.Bell.register_forward_hook"><code class="docutils literal notranslate"><span class="pre">Bell.register_forward_hook()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/models.html#calippo.models.Bell.register_forward_pre_hook"><code class="docutils literal notranslate"><span class="pre">Bell.register_forward_pre_hook()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/models.html#calippo.models.Bell.register_full_backward_hook"><code class="docutils literal notranslate"><span class="pre">Bell.register_full_backward_hook()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/models.html#calippo.models.Bell.register_full_backward_pre_hook"><code class="docutils literal notranslate"><span class="pre">Bell.register_full_backward_pre_hook()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/models.html#calippo.models.Bell.register_load_state_dict_post_hook"><code class="docutils literal notranslate"><span class="pre">Bell.register_load_state_dict_post_hook()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/models.html#calippo.models.Bell.register_load_state_dict_pre_hook"><code class="docutils literal notranslate"><span class="pre">Bell.register_load_state_dict_pre_hook()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/models.html#calippo.models.Bell.register_module"><code class="docutils literal notranslate"><span class="pre">Bell.register_module()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/models.html#calippo.models.Bell.register_parameter"><code class="docutils literal notranslate"><span class="pre">Bell.register_parameter()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/models.html#calippo.models.Bell.register_state_dict_post_hook"><code class="docutils literal notranslate"><span class="pre">Bell.register_state_dict_post_hook()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/models.html#calippo.models.Bell.register_state_dict_pre_hook"><code class="docutils literal notranslate"><span class="pre">Bell.register_state_dict_pre_hook()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/models.html#calippo.models.Bell.requires_grad_"><code class="docutils literal notranslate"><span class="pre">Bell.requires_grad_()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/models.html#calippo.models.Bell.set_extra_state"><code class="docutils literal notranslate"><span class="pre">Bell.set_extra_state()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/models.html#calippo.models.Bell.set_submodule"><code class="docutils literal notranslate"><span class="pre">Bell.set_submodule()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/models.html#calippo.models.Bell.share_memory"><code class="docutils literal notranslate"><span class="pre">Bell.share_memory()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/models.html#calippo.models.Bell.state_dict"><code class="docutils literal notranslate"><span class="pre">Bell.state_dict()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/models.html#calippo.models.Bell.to"><code class="docutils literal notranslate"><span class="pre">Bell.to()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/models.html#calippo.models.Bell.to_empty"><code class="docutils literal notranslate"><span class="pre">Bell.to_empty()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/models.html#calippo.models.Bell.train"><code class="docutils literal notranslate"><span class="pre">Bell.train()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/models.html#calippo.models.Bell.training"><code class="docutils literal notranslate"><span class="pre">Bell.training</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/models.html#calippo.models.Bell.type"><code class="docutils literal notranslate"><span class="pre">Bell.type()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/models.html#calippo.models.Bell.xpu"><code class="docutils literal notranslate"><span class="pre">Bell.xpu()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/models.html#calippo.models.Bell.zero_grad"><code class="docutils literal notranslate"><span class="pre">Bell.zero_grad()</span></code></a></li>
+</ul>
+</li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../api/models.html#clements">Clements</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../api/models.html#id19"><code class="docutils literal notranslate"><span class="pre">Clements</span></code></a><ul>
+<li class="toctree-l4"><a class="reference internal" href="../api/models.html#calippo.models.Clements.T_destination"><code class="docutils literal notranslate"><span class="pre">Clements.T_destination</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/models.html#calippo.models.Clements.U_from_phases"><code class="docutils literal notranslate"><span class="pre">Clements.U_from_phases()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/models.html#calippo.models.Clements.add_module"><code class="docutils literal notranslate"><span class="pre">Clements.add_module()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/models.html#calippo.models.Clements.apply"><code class="docutils literal notranslate"><span class="pre">Clements.apply()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/models.html#calippo.models.Clements.bfloat16"><code class="docutils literal notranslate"><span class="pre">Clements.bfloat16()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/models.html#calippo.models.Clements.buffers"><code class="docutils literal notranslate"><span class="pre">Clements.buffers()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/models.html#calippo.models.Clements.call_super_init"><code class="docutils literal notranslate"><span class="pre">Clements.call_super_init</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/models.html#calippo.models.Clements.children"><code class="docutils literal notranslate"><span class="pre">Clements.children()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/models.html#id20"><code class="docutils literal notranslate"><span class="pre">Clements.clements_xtalk_sign()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/models.html#calippo.models.Clements.compile"><code class="docutils literal notranslate"><span class="pre">Clements.compile()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/models.html#calippo.models.Clements.cpu"><code class="docutils literal notranslate"><span class="pre">Clements.cpu()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/models.html#calippo.models.Clements.cuda"><code class="docutils literal notranslate"><span class="pre">Clements.cuda()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/models.html#calippo.models.Clements.currents_from_phases"><code class="docutils literal notranslate"><span class="pre">Clements.currents_from_phases()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/models.html#calippo.models.Clements.decompose"><code class="docutils literal notranslate"><span class="pre">Clements.decompose()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/models.html#calippo.models.Clements.device"><code class="docutils literal notranslate"><span class="pre">Clements.device</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/models.html#calippo.models.Clements.double"><code class="docutils literal notranslate"><span class="pre">Clements.double()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/models.html#calippo.models.Clements.dump_patches"><code class="docutils literal notranslate"><span class="pre">Clements.dump_patches</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/models.html#calippo.models.Clements.eval"><code class="docutils literal notranslate"><span class="pre">Clements.eval()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/models.html#calippo.models.Clements.export_calibration"><code class="docutils literal notranslate"><span class="pre">Clements.export_calibration()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/models.html#calippo.models.Clements.extra_repr"><code class="docutils literal notranslate"><span class="pre">Clements.extra_repr()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/models.html#calippo.models.Clements.float"><code class="docutils literal notranslate"><span class="pre">Clements.float()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/models.html#calippo.models.Clements.forward"><code class="docutils literal notranslate"><span class="pre">Clements.forward()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/models.html#calippo.models.Clements.get_buffer"><code class="docutils literal notranslate"><span class="pre">Clements.get_buffer()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/models.html#calippo.models.Clements.get_extra_state"><code class="docutils literal notranslate"><span class="pre">Clements.get_extra_state()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/models.html#calippo.models.Clements.get_parameter"><code class="docutils literal notranslate"><span class="pre">Clements.get_parameter()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/models.html#calippo.models.Clements.get_submodule"><code class="docutils literal notranslate"><span class="pre">Clements.get_submodule()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/models.html#calippo.models.Clements.half"><code class="docutils literal notranslate"><span class="pre">Clements.half()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/models.html#calippo.models.Clements.ipu"><code class="docutils literal notranslate"><span class="pre">Clements.ipu()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/models.html#calippo.models.Clements.load_calibration"><code class="docutils literal notranslate"><span class="pre">Clements.load_calibration()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/models.html#calippo.models.Clements.load_state_dict"><code class="docutils literal notranslate"><span class="pre">Clements.load_state_dict()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/models.html#calippo.models.Clements.minimize_currents"><code class="docutils literal notranslate"><span class="pre">Clements.minimize_currents()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/models.html#calippo.models.Clements.modules"><code class="docutils literal notranslate"><span class="pre">Clements.modules()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/models.html#calippo.models.Clements.mtia"><code class="docutils literal notranslate"><span class="pre">Clements.mtia()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/models.html#calippo.models.Clements.mzi_matrix"><code class="docutils literal notranslate"><span class="pre">Clements.mzi_matrix()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/models.html#calippo.models.Clements.mzi_matrix_dag"><code class="docutils literal notranslate"><span class="pre">Clements.mzi_matrix_dag()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/models.html#id21"><code class="docutils literal notranslate"><span class="pre">Clements.n_mixing_layers</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/models.html#calippo.models.Clements.named_buffers"><code class="docutils literal notranslate"><span class="pre">Clements.named_buffers()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/models.html#calippo.models.Clements.named_children"><code class="docutils literal notranslate"><span class="pre">Clements.named_children()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/models.html#calippo.models.Clements.named_modules"><code class="docutils literal notranslate"><span class="pre">Clements.named_modules()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/models.html#calippo.models.Clements.named_parameters"><code class="docutils literal notranslate"><span class="pre">Clements.named_parameters()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/models.html#calippo.models.Clements.parameters"><code class="docutils literal notranslate"><span class="pre">Clements.parameters()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/models.html#id22"><code class="docutils literal notranslate"><span class="pre">Clements.phases_from_U()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/models.html#calippo.models.Clements.phases_from_currents"><code class="docutils literal notranslate"><span class="pre">Clements.phases_from_currents()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/models.html#calippo.models.Clements.read_calibration"><code class="docutils literal notranslate"><span class="pre">Clements.read_calibration()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/models.html#calippo.models.Clements.register_backward_hook"><code class="docutils literal notranslate"><span class="pre">Clements.register_backward_hook()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/models.html#calippo.models.Clements.register_buffer"><code class="docutils literal notranslate"><span class="pre">Clements.register_buffer()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/models.html#calippo.models.Clements.register_forward_hook"><code class="docutils literal notranslate"><span class="pre">Clements.register_forward_hook()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/models.html#calippo.models.Clements.register_forward_pre_hook"><code class="docutils literal notranslate"><span class="pre">Clements.register_forward_pre_hook()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/models.html#calippo.models.Clements.register_full_backward_hook"><code class="docutils literal notranslate"><span class="pre">Clements.register_full_backward_hook()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/models.html#calippo.models.Clements.register_full_backward_pre_hook"><code class="docutils literal notranslate"><span class="pre">Clements.register_full_backward_pre_hook()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/models.html#calippo.models.Clements.register_load_state_dict_post_hook"><code class="docutils literal notranslate"><span class="pre">Clements.register_load_state_dict_post_hook()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/models.html#calippo.models.Clements.register_load_state_dict_pre_hook"><code class="docutils literal notranslate"><span class="pre">Clements.register_load_state_dict_pre_hook()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/models.html#calippo.models.Clements.register_module"><code class="docutils literal notranslate"><span class="pre">Clements.register_module()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/models.html#calippo.models.Clements.register_parameter"><code class="docutils literal notranslate"><span class="pre">Clements.register_parameter()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/models.html#calippo.models.Clements.register_state_dict_post_hook"><code class="docutils literal notranslate"><span class="pre">Clements.register_state_dict_post_hook()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/models.html#calippo.models.Clements.register_state_dict_pre_hook"><code class="docutils literal notranslate"><span class="pre">Clements.register_state_dict_pre_hook()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/models.html#calippo.models.Clements.requires_grad_"><code class="docutils literal notranslate"><span class="pre">Clements.requires_grad_()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/models.html#calippo.models.Clements.set_extra_state"><code class="docutils literal notranslate"><span class="pre">Clements.set_extra_state()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/models.html#calippo.models.Clements.set_submodule"><code class="docutils literal notranslate"><span class="pre">Clements.set_submodule()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/models.html#calippo.models.Clements.share_memory"><code class="docutils literal notranslate"><span class="pre">Clements.share_memory()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/models.html#calippo.models.Clements.state_dict"><code class="docutils literal notranslate"><span class="pre">Clements.state_dict()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/models.html#calippo.models.Clements.to"><code class="docutils literal notranslate"><span class="pre">Clements.to()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/models.html#calippo.models.Clements.to_empty"><code class="docutils literal notranslate"><span class="pre">Clements.to_empty()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/models.html#calippo.models.Clements.train"><code class="docutils literal notranslate"><span class="pre">Clements.train()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/models.html#calippo.models.Clements.training"><code class="docutils literal notranslate"><span class="pre">Clements.training</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/models.html#calippo.models.Clements.type"><code class="docutils literal notranslate"><span class="pre">Clements.type()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/models.html#calippo.models.Clements.xpu"><code class="docutils literal notranslate"><span class="pre">Clements.xpu()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/models.html#calippo.models.Clements.zero_grad"><code class="docutils literal notranslate"><span class="pre">Clements.zero_grad()</span></code></a></li>
+</ul>
+</li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../api/models.html#module-calippo.models.decomposition">Decomposition</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../api/models.html#classes">Classes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../api/models.html#calippo.models.decomposition.ClementsDecompositionMixin"><code class="docutils literal notranslate"><span class="pre">ClementsDecompositionMixin</span></code></a><ul>
+<li class="toctree-l4"><a class="reference internal" href="../api/models.html#calippo.models.decomposition.ClementsDecompositionMixin.decompose"><code class="docutils literal notranslate"><span class="pre">ClementsDecompositionMixin.decompose()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/models.html#calippo.models.decomposition.ClementsDecompositionMixin.mzi_matrix"><code class="docutils literal notranslate"><span class="pre">ClementsDecompositionMixin.mzi_matrix()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/models.html#calippo.models.decomposition.ClementsDecompositionMixin.mzi_matrix_dag"><code class="docutils literal notranslate"><span class="pre">ClementsDecompositionMixin.mzi_matrix_dag()</span></code></a></li>
+</ul>
+</li>
+<li class="toctree-l3"><a class="reference internal" href="../api/models.html#calippo.models.decomposition.MZIOp"><code class="docutils literal notranslate"><span class="pre">MZIOp</span></code></a><ul>
+<li class="toctree-l4"><a class="reference internal" href="../api/models.html#calippo.models.decomposition.MZIOp.index"><code class="docutils literal notranslate"><span class="pre">MZIOp.index</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/models.html#calippo.models.decomposition.MZIOp.theta"><code class="docutils literal notranslate"><span class="pre">MZIOp.theta</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/models.html#calippo.models.decomposition.MZIOp.phi"><code class="docutils literal notranslate"><span class="pre">MZIOp.phi</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/models.html#calippo.models.decomposition.MZIOp.sigma"><code class="docutils literal notranslate"><span class="pre">MZIOp.sigma</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/models.html#id23"><code class="docutils literal notranslate"><span class="pre">MZIOp.index</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/models.html#calippo.models.decomposition.MZIOp.m"><code class="docutils literal notranslate"><span class="pre">MZIOp.m</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/models.html#calippo.models.decomposition.MZIOp.n"><code class="docutils literal notranslate"><span class="pre">MZIOp.n</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/models.html#id24"><code class="docutils literal notranslate"><span class="pre">MZIOp.phi</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/models.html#id25"><code class="docutils literal notranslate"><span class="pre">MZIOp.sigma</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/models.html#id26"><code class="docutils literal notranslate"><span class="pre">MZIOp.theta</span></code></a></li>
+</ul>
+</li>
+<li class="toctree-l3"><a class="reference internal" href="../api/models.html#id27"><code class="docutils literal notranslate"><span class="pre">MZIOp</span></code></a><ul>
+<li class="toctree-l4"><a class="reference internal" href="../api/models.html#id28"><code class="docutils literal notranslate"><span class="pre">MZIOp.index</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/models.html#id29"><code class="docutils literal notranslate"><span class="pre">MZIOp.theta</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/models.html#id30"><code class="docutils literal notranslate"><span class="pre">MZIOp.phi</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/models.html#id31"><code class="docutils literal notranslate"><span class="pre">MZIOp.sigma</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/models.html#id32"><code class="docutils literal notranslate"><span class="pre">MZIOp.index</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/models.html#id33"><code class="docutils literal notranslate"><span class="pre">MZIOp.m</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/models.html#id34"><code class="docutils literal notranslate"><span class="pre">MZIOp.n</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/models.html#id35"><code class="docutils literal notranslate"><span class="pre">MZIOp.phi</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/models.html#id36"><code class="docutils literal notranslate"><span class="pre">MZIOp.sigma</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/models.html#id37"><code class="docutils literal notranslate"><span class="pre">MZIOp.theta</span></code></a></li>
+</ul>
+</li>
+<li class="toctree-l3"><a class="reference internal" href="../api/models.html#id38"><code class="docutils literal notranslate"><span class="pre">ClementsDecompositionMixin</span></code></a><ul>
+<li class="toctree-l4"><a class="reference internal" href="../api/models.html#id39"><code class="docutils literal notranslate"><span class="pre">ClementsDecompositionMixin.decompose()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/models.html#id40"><code class="docutils literal notranslate"><span class="pre">ClementsDecompositionMixin.mzi_matrix()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/models.html#id41"><code class="docutils literal notranslate"><span class="pre">ClementsDecompositionMixin.mzi_matrix_dag()</span></code></a></li>
+</ul>
+</li>
+</ul>
+</li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../api/calibration.html">API Reference: calippo.calibration</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../api/calibration.html#calippo.calibration.CrosstalkManager"><code class="docutils literal notranslate"><span class="pre">CrosstalkManager</span></code></a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../api/calibration.html#calippo.calibration.CrosstalkManager.ABS_DIAG_MIN"><code class="docutils literal notranslate"><span class="pre">CrosstalkManager.ABS_DIAG_MIN</span></code></a></li>
+<li class="toctree-l3"><a class="reference internal" href="../api/calibration.html#calippo.calibration.CrosstalkManager.ABS_OFFDIAG_MAX"><code class="docutils literal notranslate"><span class="pre">CrosstalkManager.ABS_OFFDIAG_MAX</span></code></a></li>
+<li class="toctree-l3"><a class="reference internal" href="../api/calibration.html#calippo.calibration.CrosstalkManager.DIAG_TOLERANCE"><code class="docutils literal notranslate"><span class="pre">CrosstalkManager.DIAG_TOLERANCE</span></code></a></li>
+<li class="toctree-l3"><a class="reference internal" href="../api/calibration.html#calippo.calibration.CrosstalkManager.MIN_VIOLATIONS"><code class="docutils literal notranslate"><span class="pre">CrosstalkManager.MIN_VIOLATIONS</span></code></a></li>
+<li class="toctree-l3"><a class="reference internal" href="../api/calibration.html#calippo.calibration.CrosstalkManager.OFFDIAG_LIMIT"><code class="docutils literal notranslate"><span class="pre">CrosstalkManager.OFFDIAG_LIMIT</span></code></a></li>
+<li class="toctree-l3"><a class="reference internal" href="../api/calibration.html#calippo.calibration.CrosstalkManager.OFFDIAG_RESET"><code class="docutils literal notranslate"><span class="pre">CrosstalkManager.OFFDIAG_RESET</span></code></a></li>
+<li class="toctree-l3"><a class="reference internal" href="../api/calibration.html#calippo.calibration.CrosstalkManager.analyze_anomalies"><code class="docutils literal notranslate"><span class="pre">CrosstalkManager.analyze_anomalies()</span></code></a></li>
+<li class="toctree-l3"><a class="reference internal" href="../api/calibration.html#calippo.calibration.CrosstalkManager.reset_anomalies"><code class="docutils literal notranslate"><span class="pre">CrosstalkManager.reset_anomalies()</span></code></a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../api/calibration.html#calippo.calibration.Trainer"><code class="docutils literal notranslate"><span class="pre">Trainer</span></code></a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../api/calibration.html#calippo.calibration.Trainer.evaluate"><code class="docutils literal notranslate"><span class="pre">Trainer.evaluate()</span></code></a></li>
+<li class="toctree-l3"><a class="reference internal" href="../api/calibration.html#calippo.calibration.Trainer.init_optimizer"><code class="docutils literal notranslate"><span class="pre">Trainer.init_optimizer()</span></code></a></li>
+<li class="toctree-l3"><a class="reference internal" href="../api/calibration.html#calippo.calibration.Trainer.train_one_epoch"><code class="docutils literal notranslate"><span class="pre">Trainer.train_one_epoch()</span></code></a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../api/calibration.html#calippo.calibration.TrainingConfig"><code class="docutils literal notranslate"><span class="pre">TrainingConfig</span></code></a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../api/calibration.html#calippo.calibration.TrainingConfig.check_interval"><code class="docutils literal notranslate"><span class="pre">TrainingConfig.check_interval</span></code></a></li>
+<li class="toctree-l3"><a class="reference internal" href="../api/calibration.html#calippo.calibration.TrainingConfig.checkpoint_dir"><code class="docutils literal notranslate"><span class="pre">TrainingConfig.checkpoint_dir</span></code></a></li>
+<li class="toctree-l3"><a class="reference internal" href="../api/calibration.html#calippo.calibration.TrainingConfig.checkpoint_interval"><code class="docutils literal notranslate"><span class="pre">TrainingConfig.checkpoint_interval</span></code></a></li>
+<li class="toctree-l3"><a class="reference internal" href="../api/calibration.html#calippo.calibration.TrainingConfig.current_2pi"><code class="docutils literal notranslate"><span class="pre">TrainingConfig.current_2pi</span></code></a></li>
+<li class="toctree-l3"><a class="reference internal" href="../api/calibration.html#calippo.calibration.TrainingConfig.escape_patience"><code class="docutils literal notranslate"><span class="pre">TrainingConfig.escape_patience</span></code></a></li>
+<li class="toctree-l3"><a class="reference internal" href="../api/calibration.html#calippo.calibration.TrainingConfig.fidelity_weight"><code class="docutils literal notranslate"><span class="pre">TrainingConfig.fidelity_weight</span></code></a></li>
+<li class="toctree-l3"><a class="reference internal" href="../api/calibration.html#calippo.calibration.TrainingConfig.grad_clip_norm"><code class="docutils literal notranslate"><span class="pre">TrainingConfig.grad_clip_norm</span></code></a></li>
+<li class="toctree-l3"><a class="reference internal" href="../api/calibration.html#calippo.calibration.TrainingConfig.initial_lr"><code class="docutils literal notranslate"><span class="pre">TrainingConfig.initial_lr</span></code></a></li>
+<li class="toctree-l3"><a class="reference internal" href="../api/calibration.html#calippo.calibration.TrainingConfig.loss"><code class="docutils literal notranslate"><span class="pre">TrainingConfig.loss</span></code></a></li>
+<li class="toctree-l3"><a class="reference internal" href="../api/calibration.html#calippo.calibration.TrainingConfig.lr_scheduler_factor"><code class="docutils literal notranslate"><span class="pre">TrainingConfig.lr_scheduler_factor</span></code></a></li>
+<li class="toctree-l3"><a class="reference internal" href="../api/calibration.html#calippo.calibration.TrainingConfig.lr_scheduler_patience"><code class="docutils literal notranslate"><span class="pre">TrainingConfig.lr_scheduler_patience</span></code></a></li>
+<li class="toctree-l3"><a class="reference internal" href="../api/calibration.html#calippo.calibration.TrainingConfig.max_epochs"><code class="docutils literal notranslate"><span class="pre">TrainingConfig.max_epochs</span></code></a></li>
+<li class="toctree-l3"><a class="reference internal" href="../api/calibration.html#calippo.calibration.TrainingConfig.max_escape_attempts"><code class="docutils literal notranslate"><span class="pre">TrainingConfig.max_escape_attempts</span></code></a></li>
+<li class="toctree-l3"><a class="reference internal" href="../api/calibration.html#calippo.calibration.TrainingConfig.max_lr"><code class="docutils literal notranslate"><span class="pre">TrainingConfig.max_lr</span></code></a></li>
+<li class="toctree-l3"><a class="reference internal" href="../api/calibration.html#calippo.calibration.TrainingConfig.min_loss_rel_delta"><code class="docutils literal notranslate"><span class="pre">TrainingConfig.min_loss_rel_delta</span></code></a></li>
+<li class="toctree-l3"><a class="reference internal" href="../api/calibration.html#calippo.calibration.TrainingConfig.nl_unfreeze_fid"><code class="docutils literal notranslate"><span class="pre">TrainingConfig.nl_unfreeze_fid</span></code></a></li>
+<li class="toctree-l3"><a class="reference internal" href="../api/calibration.html#calippo.calibration.TrainingConfig.optimizer"><code class="docutils literal notranslate"><span class="pre">TrainingConfig.optimizer</span></code></a></li>
+<li class="toctree-l3"><a class="reference internal" href="../api/calibration.html#calippo.calibration.TrainingConfig.seed"><code class="docutils literal notranslate"><span class="pre">TrainingConfig.seed</span></code></a></li>
+<li class="toctree-l3"><a class="reference internal" href="../api/calibration.html#calippo.calibration.TrainingConfig.sigma_unfreeze_fid"><code class="docutils literal notranslate"><span class="pre">TrainingConfig.sigma_unfreeze_fid</span></code></a></li>
+<li class="toctree-l3"><a class="reference internal" href="../api/calibration.html#calippo.calibration.TrainingConfig.target_fidelity"><code class="docutils literal notranslate"><span class="pre">TrainingConfig.target_fidelity</span></code></a></li>
+<li class="toctree-l3"><a class="reference internal" href="../api/calibration.html#calippo.calibration.TrainingConfig.train_ratio"><code class="docutils literal notranslate"><span class="pre">TrainingConfig.train_ratio</span></code></a></li>
+<li class="toctree-l3"><a class="reference internal" href="../api/calibration.html#calippo.calibration.TrainingConfig.use_amp"><code class="docutils literal notranslate"><span class="pre">TrainingConfig.use_amp</span></code></a></li>
+<li class="toctree-l3"><a class="reference internal" href="../api/calibration.html#calippo.calibration.TrainingConfig.xt_check_interval"><code class="docutils literal notranslate"><span class="pre">TrainingConfig.xt_check_interval</span></code></a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../api/calibration.html#calippo.calibration.TrainingPipeline"><code class="docutils literal notranslate"><span class="pre">TrainingPipeline</span></code></a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../api/calibration.html#calippo.calibration.TrainingPipeline.plot_training_results"><code class="docutils literal notranslate"><span class="pre">TrainingPipeline.plot_training_results()</span></code></a></li>
+<li class="toctree-l3"><a class="reference internal" href="../api/calibration.html#calippo.calibration.TrainingPipeline.run"><code class="docutils literal notranslate"><span class="pre">TrainingPipeline.run()</span></code></a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../api/calibration.html#calippo.calibration.apply_constraints"><code class="docutils literal notranslate"><span class="pre">apply_constraints()</span></code></a></li>
+<li class="toctree-l2"><a class="reference internal" href="../api/calibration.html#calippo.calibration.linear_init_parameters"><code class="docutils literal notranslate"><span class="pre">linear_init_parameters()</span></code></a></li>
+<li class="toctree-l2"><a class="reference internal" href="../api/calibration.html#calippo.calibration.load_data"><code class="docutils literal notranslate"><span class="pre">load_data()</span></code></a></li>
+<li class="toctree-l2"><a class="reference internal" href="../api/calibration.html#calippo.calibration.lr_finder"><code class="docutils literal notranslate"><span class="pre">lr_finder()</span></code></a></li>
+<li class="toctree-l2"><a class="reference internal" href="../api/calibration.html#calippo.calibration.reinitialize_model_parameters"><code class="docutils literal notranslate"><span class="pre">reinitialize_model_parameters()</span></code></a></li>
+<li class="toctree-l2"><a class="reference internal" href="../api/calibration.html#calippo.calibration.state_dict_to_cpu"><code class="docutils literal notranslate"><span class="pre">state_dict_to_cpu()</span></code></a></li>
+<li class="toctree-l2"><a class="reference internal" href="../api/calibration.html#trainingconfig">TrainingConfig</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../api/calibration.html#id0"><code class="docutils literal notranslate"><span class="pre">TrainingConfig</span></code></a><ul>
+<li class="toctree-l4"><a class="reference internal" href="../api/calibration.html#id1"><code class="docutils literal notranslate"><span class="pre">TrainingConfig.check_interval</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/calibration.html#id2"><code class="docutils literal notranslate"><span class="pre">TrainingConfig.checkpoint_dir</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/calibration.html#id3"><code class="docutils literal notranslate"><span class="pre">TrainingConfig.checkpoint_interval</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/calibration.html#id4"><code class="docutils literal notranslate"><span class="pre">TrainingConfig.current_2pi</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/calibration.html#id5"><code class="docutils literal notranslate"><span class="pre">TrainingConfig.escape_patience</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/calibration.html#id6"><code class="docutils literal notranslate"><span class="pre">TrainingConfig.fidelity_weight</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/calibration.html#id7"><code class="docutils literal notranslate"><span class="pre">TrainingConfig.grad_clip_norm</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/calibration.html#id8"><code class="docutils literal notranslate"><span class="pre">TrainingConfig.initial_lr</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/calibration.html#id9"><code class="docutils literal notranslate"><span class="pre">TrainingConfig.loss</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/calibration.html#id10"><code class="docutils literal notranslate"><span class="pre">TrainingConfig.lr_scheduler_factor</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/calibration.html#id11"><code class="docutils literal notranslate"><span class="pre">TrainingConfig.lr_scheduler_patience</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/calibration.html#id12"><code class="docutils literal notranslate"><span class="pre">TrainingConfig.max_epochs</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/calibration.html#id13"><code class="docutils literal notranslate"><span class="pre">TrainingConfig.max_escape_attempts</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/calibration.html#id14"><code class="docutils literal notranslate"><span class="pre">TrainingConfig.max_lr</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/calibration.html#id15"><code class="docutils literal notranslate"><span class="pre">TrainingConfig.min_loss_rel_delta</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/calibration.html#id16"><code class="docutils literal notranslate"><span class="pre">TrainingConfig.nl_unfreeze_fid</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/calibration.html#id17"><code class="docutils literal notranslate"><span class="pre">TrainingConfig.optimizer</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/calibration.html#id18"><code class="docutils literal notranslate"><span class="pre">TrainingConfig.seed</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/calibration.html#id19"><code class="docutils literal notranslate"><span class="pre">TrainingConfig.sigma_unfreeze_fid</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/calibration.html#id20"><code class="docutils literal notranslate"><span class="pre">TrainingConfig.target_fidelity</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/calibration.html#id21"><code class="docutils literal notranslate"><span class="pre">TrainingConfig.train_ratio</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/calibration.html#id22"><code class="docutils literal notranslate"><span class="pre">TrainingConfig.use_amp</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/calibration.html#id23"><code class="docutils literal notranslate"><span class="pre">TrainingConfig.xt_check_interval</span></code></a></li>
+</ul>
+</li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../api/calibration.html#core-functions">Core Functions</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../api/calibration.html#id24"><code class="docutils literal notranslate"><span class="pre">linear_init_parameters()</span></code></a></li>
+<li class="toctree-l3"><a class="reference internal" href="../api/calibration.html#id25"><code class="docutils literal notranslate"><span class="pre">apply_constraints()</span></code></a></li>
+<li class="toctree-l3"><a class="reference internal" href="../api/calibration.html#id26"><code class="docutils literal notranslate"><span class="pre">state_dict_to_cpu()</span></code></a></li>
+<li class="toctree-l3"><a class="reference internal" href="../api/calibration.html#id27"><code class="docutils literal notranslate"><span class="pre">lr_finder()</span></code></a></li>
+<li class="toctree-l3"><a class="reference internal" href="../api/calibration.html#id28"><code class="docutils literal notranslate"><span class="pre">reinitialize_model_parameters()</span></code></a></li>
+<li class="toctree-l3"><a class="reference internal" href="../api/calibration.html#id29"><code class="docutils literal notranslate"><span class="pre">load_data()</span></code></a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../api/calibration.html#crosstalkmanager">CrosstalkManager</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../api/calibration.html#id30"><code class="docutils literal notranslate"><span class="pre">CrosstalkManager</span></code></a><ul>
+<li class="toctree-l4"><a class="reference internal" href="../api/calibration.html#id31"><code class="docutils literal notranslate"><span class="pre">CrosstalkManager.ABS_DIAG_MIN</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/calibration.html#id32"><code class="docutils literal notranslate"><span class="pre">CrosstalkManager.ABS_OFFDIAG_MAX</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/calibration.html#id33"><code class="docutils literal notranslate"><span class="pre">CrosstalkManager.DIAG_TOLERANCE</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/calibration.html#id34"><code class="docutils literal notranslate"><span class="pre">CrosstalkManager.MIN_VIOLATIONS</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/calibration.html#id35"><code class="docutils literal notranslate"><span class="pre">CrosstalkManager.OFFDIAG_LIMIT</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/calibration.html#id36"><code class="docutils literal notranslate"><span class="pre">CrosstalkManager.OFFDIAG_RESET</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/calibration.html#id37"><code class="docutils literal notranslate"><span class="pre">CrosstalkManager.analyze_anomalies()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/calibration.html#id38"><code class="docutils literal notranslate"><span class="pre">CrosstalkManager.reset_anomalies()</span></code></a></li>
+</ul>
+</li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../api/calibration.html#trainer">Trainer</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../api/calibration.html#id39"><code class="docutils literal notranslate"><span class="pre">Trainer</span></code></a><ul>
+<li class="toctree-l4"><a class="reference internal" href="../api/calibration.html#id40"><code class="docutils literal notranslate"><span class="pre">Trainer.evaluate()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/calibration.html#id41"><code class="docutils literal notranslate"><span class="pre">Trainer.init_optimizer()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/calibration.html#id42"><code class="docutils literal notranslate"><span class="pre">Trainer.train_one_epoch()</span></code></a></li>
+</ul>
+</li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../api/calibration.html#trainingpipeline">TrainingPipeline</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../api/calibration.html#id43"><code class="docutils literal notranslate"><span class="pre">TrainingPipeline</span></code></a><ul>
+<li class="toctree-l4"><a class="reference internal" href="../api/calibration.html#id44"><code class="docutils literal notranslate"><span class="pre">TrainingPipeline.plot_training_results()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/calibration.html#id45"><code class="docutils literal notranslate"><span class="pre">TrainingPipeline.run()</span></code></a></li>
+</ul>
+</li>
+</ul>
+</li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../api/tools.html">API Reference: calippo.tools</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../api/tools.html#calippo.tools.amplitude_fidelity"><code class="docutils literal notranslate"><span class="pre">amplitude_fidelity()</span></code></a></li>
+<li class="toctree-l2"><a class="reference internal" href="../api/tools.html#calippo.tools.fidelity"><code class="docutils literal notranslate"><span class="pre">fidelity()</span></code></a></li>
+<li class="toctree-l2"><a class="reference internal" href="../api/tools.html#calippo.tools.get_device"><code class="docutils literal notranslate"><span class="pre">get_device()</span></code></a></li>
+<li class="toctree-l2"><a class="reference internal" href="../api/tools.html#calippo.tools.get_haar_unitary"><code class="docutils literal notranslate"><span class="pre">get_haar_unitary()</span></code></a></li>
+<li class="toctree-l2"><a class="reference internal" href="../api/tools.html#calippo.tools.make_real_border"><code class="docutils literal notranslate"><span class="pre">make_real_border()</span></code></a></li>
+<li class="toctree-l2"><a class="reference internal" href="../api/tools.html#calippo.tools.sinkhorn"><code class="docutils literal notranslate"><span class="pre">sinkhorn()</span></code></a></li>
+<li class="toctree-l2"><a class="reference internal" href="../api/tools.html#id0"><code class="docutils literal notranslate"><span class="pre">get_device()</span></code></a></li>
+<li class="toctree-l2"><a class="reference internal" href="../api/tools.html#id1"><code class="docutils literal notranslate"><span class="pre">sinkhorn()</span></code></a></li>
+<li class="toctree-l2"><a class="reference internal" href="../api/tools.html#id2"><code class="docutils literal notranslate"><span class="pre">fidelity()</span></code></a></li>
+<li class="toctree-l2"><a class="reference internal" href="../api/tools.html#id3"><code class="docutils literal notranslate"><span class="pre">amplitude_fidelity()</span></code></a></li>
+<li class="toctree-l2"><a class="reference internal" href="../api/tools.html#id4"><code class="docutils literal notranslate"><span class="pre">make_real_border()</span></code></a></li>
+<li class="toctree-l2"><a class="reference internal" href="../api/tools.html#id5"><code class="docutils literal notranslate"><span class="pre">get_haar_unitary()</span></code></a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../api/control.html">API Reference: calippo.control</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../api/control.html#classes">Classes</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../api/control.html#calippo.control.UniversalPhotonicProcessor"><code class="docutils literal notranslate"><span class="pre">UniversalPhotonicProcessor</span></code></a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../api/control.html#calippo.control.UniversalPhotonicProcessor.close"><code class="docutils literal notranslate"><span class="pre">UniversalPhotonicProcessor.close()</span></code></a></li>
+<li class="toctree-l3"><a class="reference internal" href="../api/control.html#calippo.control.UniversalPhotonicProcessor.measure_power_matrix"><code class="docutils literal notranslate"><span class="pre">UniversalPhotonicProcessor.measure_power_matrix()</span></code></a></li>
+<li class="toctree-l3"><a class="reference internal" href="../api/control.html#calippo.control.UniversalPhotonicProcessor.measure_shifter_resistances"><code class="docutils literal notranslate"><span class="pre">UniversalPhotonicProcessor.measure_shifter_resistances()</span></code></a></li>
+<li class="toctree-l3"><a class="reference internal" href="../api/control.html#calippo.control.UniversalPhotonicProcessor.measure_unitary_matrix"><code class="docutils literal notranslate"><span class="pre">UniversalPhotonicProcessor.measure_unitary_matrix()</span></code></a></li>
+<li class="toctree-l3"><a class="reference internal" href="../api/control.html#calippo.control.UniversalPhotonicProcessor.set_all_zero"><code class="docutils literal notranslate"><span class="pre">UniversalPhotonicProcessor.set_all_zero()</span></code></a></li>
+<li class="toctree-l3"><a class="reference internal" href="../api/control.html#calippo.control.UniversalPhotonicProcessor.set_shifter_currents"><code class="docutils literal notranslate"><span class="pre">UniversalPhotonicProcessor.set_shifter_currents()</span></code></a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../api/control.html#id0"><code class="docutils literal notranslate"><span class="pre">UniversalPhotonicProcessor</span></code></a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../api/control.html#id1"><code class="docutils literal notranslate"><span class="pre">UniversalPhotonicProcessor.close()</span></code></a></li>
+<li class="toctree-l3"><a class="reference internal" href="../api/control.html#id2"><code class="docutils literal notranslate"><span class="pre">UniversalPhotonicProcessor.measure_power_matrix()</span></code></a></li>
+<li class="toctree-l3"><a class="reference internal" href="../api/control.html#id3"><code class="docutils literal notranslate"><span class="pre">UniversalPhotonicProcessor.measure_shifter_resistances()</span></code></a></li>
+<li class="toctree-l3"><a class="reference internal" href="../api/control.html#id4"><code class="docutils literal notranslate"><span class="pre">UniversalPhotonicProcessor.measure_unitary_matrix()</span></code></a></li>
+<li class="toctree-l3"><a class="reference internal" href="../api/control.html#id5"><code class="docutils literal notranslate"><span class="pre">UniversalPhotonicProcessor.set_all_zero()</span></code></a></li>
+<li class="toctree-l3"><a class="reference internal" href="../api/control.html#id6"><code class="docutils literal notranslate"><span class="pre">UniversalPhotonicProcessor.set_shifter_currents()</span></code></a></li>
+</ul>
+</li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../api/simulation.html">API Reference: calippo.simulation</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../api/simulation.html#functions">Functions</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../api/simulation.html#calippo.simulation.generate_random_calibration"><code class="docutils literal notranslate"><span class="pre">generate_random_calibration()</span></code></a></li>
+<li class="toctree-l2"><a class="reference internal" href="../api/simulation.html#calippo.simulation.generate_random_currents"><code class="docutils literal notranslate"><span class="pre">generate_random_currents()</span></code></a></li>
+<li class="toctree-l2"><a class="reference internal" href="../api/simulation.html#id0"><code class="docutils literal notranslate"><span class="pre">generate_random_calibration()</span></code></a></li>
+<li class="toctree-l2"><a class="reference internal" href="../api/simulation.html#id1"><code class="docutils literal notranslate"><span class="pre">generate_random_currents()</span></code></a></li>
+</ul>
+</li>
+</ul>
+<p class="caption" role="heading"><span class="caption-text">Examples</span></p>
+<ul>
+<li class="toctree-l1"><a class="reference internal" href="../examples/basic_usage.html">Basic Usage Examples</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../examples/basic_usage.html#creating-and-using-a-processor">Creating and Using a Processor</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../examples/basic_usage.html#batch-processing">Batch Processing</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../examples/basic_usage.html#loading-and-saving-calibration">Loading and Saving Calibration</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../examples/basic_usage.html#working-with-phases-and-currents-directly">Working with Phases and Currents Directly</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../examples/basic_usage.html#using-different-precisions">Using Different Precisions</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../examples/basic_usage.html#device-management">Device Management</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../examples/calibration_workflow.html">Calibration Workflow Examples</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../examples/calibration_workflow.html#synthetic-data-calibration">Synthetic Data Calibration</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../examples/calibration_workflow.html#experimental-data-calibration">Experimental Data Calibration</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../examples/calibration_workflow.html#resuming-from-checkpoint">Resuming from Checkpoint</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../examples/calibration_workflow.html#custom-loss-function">Custom Loss Function</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../examples/calibration_workflow.html#evaluating-calibrated-model">Evaluating Calibrated Model</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../examples/calibration_workflow.html#analyzing-cross-talk-matrix">Analyzing Cross-Talk Matrix</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../examples/hardware_control.html">Hardware Control Examples</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../examples/hardware_control.html#basic-hardware-characterization">Basic Hardware Characterization</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../examples/hardware_control.html#testing-random-unitaries-on-hardware">Testing Random Unitaries on Hardware</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../examples/hardware_control.html#building-calibration-dataset-from-hardware">Building Calibration Dataset from Hardware</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../examples/hardware_control.html#digital-twin-only-no-hardware">Digital Twin Only (No Hardware)</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../examples/hardware_control.html#custom-channel-mapping">Custom Channel Mapping</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../examples/hardware_control.html#automated-characterization-script">Automated Characterization Script</a></li>
+</ul>
+</li>
+</ul>
+<p class="caption" role="heading"><span class="caption-text">Reference</span></p>
+<ul>
+<li class="toctree-l1"><a class="reference internal" href="../changelog.html">Changelog</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../changelog.html#unreleased">[Unreleased]</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../changelog.html#added">Added</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../changelog.html#id1">[0.1.0] - 2026-12-01</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="../changelog.html#id2">Added</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../changelog.html#changed">Changed</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../changelog.html#deprecated">Deprecated</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../changelog.html#removed">Removed</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../changelog.html#fixed">Fixed</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../changelog.html#security">Security</a></li>
+</ul>
+</li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../license.html">License</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="../license.html#mit-license">MIT License</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../license.html#third-party-licenses">Third-Party Licenses</a></li>
+</ul>
+</li>
+</ul>
+
+        </div>
+      </div>
+    </nav>
+
+    <section data-toggle="wy-nav-shift" class="wy-nav-content-wrap"><nav class="wy-nav-top" aria-label="Mobile navigation menu" >
+          <i data-toggle="wy-nav-top" class="fa fa-bars"></i>
+          <a href="../index.html">calippo</a>
+      </nav>
+
+      <div class="wy-nav-content">
+        <div class="rst-content">
+          <div role="navigation" aria-label="Page navigation">
+  <ul class="wy-breadcrumbs">
+      <li><a href="../index.html" class="icon icon-home" aria-label="Home"></a></li>
+      <li class="breadcrumb-item active">Overview: module code</li>
+      <li class="wy-breadcrumbs-aside">
+      </li>
+  </ul>
+  <hr/>
+</div>
+          <div role="main" class="document" itemscope="itemscope" itemtype="http://schema.org/Article">
+           <div itemprop="articleBody">
+             
+  <h1>All modules for which code is available</h1>
+<ul><li><a href="calippo/calibration.html">calippo.calibration</a></li>
+<li><a href="calippo/control.html">calippo.control</a></li>
+<li><a href="calippo/models/base.html">calippo.models.base</a></li>
+<li><a href="calippo/models/bell.html">calippo.models.bell</a></li>
+<li><a href="calippo/models/clements.html">calippo.models.clements</a></li>
+<li><a href="calippo/models/decomposition.html">calippo.models.decomposition</a></li>
+<li><a href="calippo/simulation.html">calippo.simulation</a></li>
+<li><a href="calippo/tools.html">calippo.tools</a></li>
+</ul>
+
+           </div>
+          </div>
+          <footer>
+
+  <hr/>
+
+  <div role="contentinfo">
+    <p>&#169; Copyright 2026, Andrea Crespi, Francesco Ceccarelli, Riccardo Albiero.</p>
+  </div>
+
+  Built with <a href="https://www.sphinx-doc.org/">Sphinx</a> using a
+    <a href="https://github.com/readthedocs/sphinx_rtd_theme">theme</a>
+    provided by <a href="https://readthedocs.org">Read the Docs</a>.
+   
+
+</footer>
+        </div>
+      </div>
+    </section>
+  </div>
+  <script>
+      jQuery(function () {
+          SphinxRtdTheme.Navigation.enable(true);
+      });
+  </script> 
+
+</body>
+</html>
