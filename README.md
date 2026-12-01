@@ -118,7 +118,7 @@ pipeline.plot_training_results(save_path='training_results.png')
 
 ## Documentation
 
-Full documentation is available at: https://ricalbr.github.io/calippo
+Full documentation is available [here](https://calippo.readthedocs.io/en/latest/).
 
 ## Architectures
 
