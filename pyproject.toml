@@ -1,6 +1,71 @@
 [build-system]
-requires = ["setuptools>=42.0", "wheel"]
+requires = ["setuptools>=68.0", "wheel"]
 build-backend = "setuptools.build_meta"
+
+[project]
+name = "calippo"
+version = "0.1.0"
+description = "CALIbration of Photonics Processors: digital twin modeling, calibration, and control of universal photonic processors based on rectangular Mach–Zehnder interferometer meshes."
+readme = "README.md"
+license = {file = "LICENSE"}
+authors = [
+    {name = "Francesco Ceccarelli", email = "riccardo.albiero@cnr.it"}
+]
+maintainers = [
+    {name = "Francesco Ceccarelli", email = "francesco.ceccarelli@cnr.it"}
+]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Science/Research",
+    "License :: OSI Approved :: MIT License",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.9",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Topic :: Scientific/Engineering :: Physics",
+    "Topic :: Scientific/Engineering :: Machine Learning",
+]
+requires-python = ">=3.9"
+dependencies = [
+    "numpy>=1.24",
+    "scipy>=1.10",
+    "matplotlib>=3.7",
+    "torch>=2.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=7.0",
+    "pytest-cov>=4.0",
+    "black>=24.0",
+    "ruff>=0.3",
+    "mypy>=1.0",
+    "pre-commit>=3.0",
+]
+docs = [
+    "sphinx>=7.0",
+    "sphinx-rtd-theme>=2.0",
+    "sphinx-autodoc-typehints>=1.25",
+    "myst-parser>=2.0",
+]
+control = [
+    "fastruments>=0.1.0",
+]
+
+[project.urls]
+Homepage = "https://github.com/ricalbr/calippo"
+Repository = "https://github.com/ricalbr/calippo"
+Issues = "https://github.com/ricalbr/calippo/issues"
+# Documentation = "https://ricalbr.github.io/calippo"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+include = ["calippo*"]
+
+[tool.setuptools.package-data]
+calippo = ["py.typed", "utils/*"]
 
 [tool.pytest.ini_options]
 addopts = "-p no:logging --cov=src --cov-report=json --cov-report=html"
@@ -8,15 +73,28 @@ filterwarnings = [
     "ignore::DeprecationWarning",
 ]
 testpaths = "tests"
-# timeout = 30
+pythonpath = ["src"]
 
 [tool.mypy]
 mypy_path = "src"
 ignore_missing_imports = true
+python_version = "3.9"
+warn_return_any = true
+warn_unused_ignores = true
 
 [tool.black]
 line-length = 120
 skip-string-normalization = true
+target-version = ["py39", "py310", "py311", "py312"]
+
+[tool.ruff]
+line-length = 120
+target-version = "py39"
+select = ["E", "F", "I", "W", "UP", "B", "C4"]
+ignore = ["E501", "B008", "C408"]
+fixable = ["ALL"]
+unfixable = ["E501", "B008", "C408"]
 
 [tool.isort]
 profile = "black"
+line_length = 120
