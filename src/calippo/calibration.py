@@ -1101,11 +1101,14 @@ class TrainingPipeline:
                 u_ref = make_real_border(u_ref.unsqueeze(0))[0].squeeze(0)
                 print("  Using first training sample as reference (amplitude-only)")
 
-            # Decompose to get target phases
+            # Decompose to get target phases - use tolerance appropriate for data precision
+            # Synthetic data is generated in float32, so unitarity error ~1e-6
+            # Use 1e-5 to be safe regardless of model dtype
+            decomp_tol = 1e-5
             try:
-                phases_target = model.phases_from_U(u_ref, target_infidelity=1e-6)
+                phases_target = model.phases_from_U(u_ref, target_infidelity=decomp_tol)
                 print(
-                    f"  Decomposition successful. Phase stats: mean={phases_target.mean():.3f}, std={phases_target.std():.3f}"
+                    f"  Decomposition successful (tol={decomp_tol:.0e}). Phase stats: mean={phases_target.mean():.3f}, std={phases_target.std():.3f}"
                 )
 
                 # With ideal diagonal crosstalk, phases ≈ static_phases (since I2 @ xtalk_diag is small initially)
@@ -1393,7 +1396,7 @@ if __name__ == "__main__":
     cal_dir.mkdir(parents=True, exist_ok=True)
 
     # Test on 6 and 8 modes
-    for n_modes in [6, 8]:
+    for n_modes in [12]:
         for arch in ["bell", "clements"]:
             print(f"\n{'='*60}")
             print(f" Testing {arch.upper()} N={n_modes} ".center(60, '='))
