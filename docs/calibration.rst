@@ -391,8 +391,8 @@ reference unitary to set initial ``static_phases``:
 
    def _physics_informed_init(self, i_train, u_train, data_filepath):
        # Load theoretical unitary from data file
-       u_ref = data['u_the'][0]  # First sample (guaranteed unitary)
-       u_ref = make_real_border(u_ref.unsqueeze(0))[0].squeeze(0)
+       u_ref = data['u_the'][0:1]  # First sample as batch (1, N, N)
+       u_ref, _, _ = make_real_border(u_ref)
 
        # Decompose to get target phases
        phases_target = model.phases_from_U(u_ref)

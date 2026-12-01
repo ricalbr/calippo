@@ -44,6 +44,7 @@ where rows and columns of :math:`U_{norm}` sum to 1.
 
    from calippo.tools import sinkhorn
 
+   # Input must be batched: (B, N, N)
    U_power = torch.abs(U_noisy) ** 2
    U_norm, D_in, D_out = sinkhorn(U_power, tol=1e-6, max_iter=1000)
 
@@ -52,15 +53,15 @@ where rows and columns of :math:`U_{norm}` sum to 1.
 
 **Parameters:**
 
-* ``U`` — (B, N, N) or (N, N) positive tensor
+* ``U`` — (B, N, N) positive tensor batch
 * ``tol`` — Convergence tolerance (default 1e-6)
 * ``max_iter`` — Maximum iterations (default 1000)
 
 **Returns:**
 
-* ``U_norm`` — Normalized doubly-stochastic matrix
-* ``D_in`` — Right diagonal scaling factors
-* ``D_out`` — Left diagonal scaling factors
+* ``U_norm`` — Normalized doubly-stochastic matrix batch (B, N, N)
+* ``D_in`` — Right diagonal scaling factors (B, N)
+* ``D_out`` — Left diagonal scaling factors (B, N)
 
 Fidelity Metrics
 ----------------
@@ -111,10 +112,21 @@ such that the first row and column of :math:`R` are entirely real.
 
    from calippo.tools import make_real_border
 
+   # Input must be batched: (B, N, N)
    R, D_left, D_right = make_real_border(U)
    # U = D_left @ R @ D_right
 
 **Use case:** Required before Clements decomposition to fix global phase ambiguity.
+
+**Parameters:**
+
+* ``U`` — (B, N, N) unitary tensor batch
+
+**Returns:**
+
+* ``R`` — Real-bordered unitary batch (B, N, N)
+* ``D_left`` — Left diagonal unitary corrections (B, N, N)
+* ``D_right`` — Right diagonal unitary corrections (B, N, N)
 
 Random Unitary Generation
 -------------------------
@@ -127,8 +139,8 @@ Generates Haar-distributed random unitaries via QR decomposition:
 
    from calippo.tools import get_haar_unitary
 
-   # Single unitary
-   U = get_haar_unitary(6)  # (6, 6)
+   # Single unitary (returns shape (1, 6, 6))
+   U = get_haar_unitary(6)  # (1, 6, 6)
 
    # Batch
    U_batch = get_haar_unitary(6, batch_size=100)  # (100, 6, 6)
