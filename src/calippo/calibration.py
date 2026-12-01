@@ -22,6 +22,41 @@
 #     - Observed large jumps in loss evolution when the cross-talk matrix is checked and fixed
 #     - Investigate whether checking and fixing it more often improves convergence
 
+"""
+Calibration and training pipeline for Universal Photonic Processors (UPP).
+
+This module provides a complete training pipeline for calibrating digital twin
+models against experimental data, including physics-informed initialization,
+learning rate finding, curriculum learning, crosstalk anomaly detection,
+and checkpointing.
+
+Classes
+-------
+TrainingConfig
+    Dataclass containing all training hyperparameters.
+CrosstalkManager
+    Mesh-aware crosstalk anomaly detection and correction.
+Trainer
+    Single-epoch training loop with optimizer and scheduler management.
+TrainingPipeline
+    Full training orchestration with initialization, curriculum, and escape logic.
+
+Functions
+---------
+linear_init_parameters
+    Physics-informed L-BFGS pre-conditioning of static phases and crosstalk.
+apply_constraints
+    Enforce physical parameter constraints (positivity, sign consistency).
+state_dict_to_cpu
+    Create detached CPU copy of model state dict for checkpointing.
+lr_finder
+    Learning rate range test for optimal learning rate selection.
+reinitialize_model_parameters
+    Random reinitialization of model parameters.
+load_data
+    Load and preprocess experimental calibration data from disk.
+"""
+
 from __future__ import annotations
 
 import copy
@@ -30,7 +65,7 @@ import pathlib
 import pickle
 import time
 from dataclasses import dataclass
-from typing import Callable
+from typing import Callable, Literal
 import warnings
 
 import matplotlib.pyplot as plt
@@ -46,25 +81,99 @@ from calippo.tools import (
 
 @dataclass
 class TrainingConfig:
+    """Configuration dataclass for the calibration training pipeline.
 
-    # Multi-Start Params
+    Attributes
+    ----------
+    seed : int
+        Random seed for reproducibility (torch, numpy, CUDA). Default is 42.
+    train_ratio : float
+        Fraction of data used for training (rest for testing). Default is 0.8.
+    current_2pi : float
+        Current in mA that produces a 2π phase shift, used for initialization
+        scaling. Default is 10.0.
+    target_fidelity : float
+        Target test fidelity for early stopping. Default is 0.9999.
+    max_epochs : int
+        Maximum number of training epochs. Default is 50000.
+    check_interval : int
+        Evaluation frequency in epochs. Default is 250.
+    escape_patience : int
+        Epochs without improvement before triggering escape logic. Default is 500.
+    max_escape_attempts : int
+        Maximum number of escape restarts. Default is 10.
+    min_loss_rel_delta : float
+        Relative loss improvement threshold for stagnation detection. Default is 0.01.
+    xt_check_interval : int
+        Crosstalk anomaly check frequency in epochs (0 to disable). Default is 1000.
+    initial_lr : float
+        Initial learning rate (overridden by LR finder). Default is 1e-3.
+    lr_scheduler_patience : int
+        ReduceLROnPlateau scheduler patience. Default is 200.
+    lr_scheduler_factor : float
+        LR reduction factor for ReduceLROnPlateau. Default is 0.5.
+    optimizer : str
+        Optimizer type: 'adam', 'adam+lbgs', 'cosine', 'onecycle'. Default is 'adam'.
+    max_lr : float
+        Upper bound for LR finder search. Default is 1.0.
+    loss : str
+        Loss function type: 'mse', 'fidelity', 'hybrid'. Default is 'hybrid'.
+    fidelity_weight : float
+        Weight for fidelity term in hybrid loss. Default is 0.5.
+    nl_unfreeze_fid : float
+        Fidelity threshold to unfreeze non-linear factors. Default is 0.99.
+    sigma_unfreeze_fid : float
+        Fidelity threshold to unfreeze beam splitter angles. Default is 0.98.
+    checkpoint_interval : int
+        Checkpoint save frequency in epochs. Default is 1000.
+    checkpoint_dir : str
+        Directory for checkpoint files. Default is 'checkpoints/'.
+    grad_clip_norm : float
+        Maximum gradient norm for clipping. Default is 1.0.
+    use_amp : bool
+        Enable automatic mixed precision (float32 forward). Default is False.
+    """
+
+    # Reproducibility
+    seed: int = 42
+
+    # Single-Run Params (replaces multi-start)
     train_ratio: float = 0.8
     current_2pi: float = 10.0
     target_fidelity: float = 0.9999
-    num_starts: int = 10
-    max_global_epochs: int = 1_000_000
+    max_epochs: int = 50000
     check_interval: int = 250
 
     # Stagnation & Escape Params
     escape_patience: int = 500
-    max_escape_attempts: int = 15
+    max_escape_attempts: int = 10
     min_loss_rel_delta: float = 0.01
-    xt_check_interval: int = 1001  # epochs counted from the start of each restart; 0 = off
+    xt_check_interval: int = 1000  # epochs; 0 = off
 
     # Optimization
-    initial_lr: float = 1e-7
+    initial_lr: float = 1e-3  # will be overridden by lr_finder
     lr_scheduler_patience: int = 200
     lr_scheduler_factor: float = 0.5
+    optimizer: Literal["adam", "adam+lbgs", "cosine", "onecycle"] = "adam"
+    max_lr: float = 1.0  # for lr_finder
+
+    # Loss
+    loss: Literal["mse", "fidelity", "hybrid"] = "hybrid"
+    fidelity_weight: float = 0.5
+
+    # Curriculum
+    nl_unfreeze_fid: float = 0.99
+    sigma_unfreeze_fid: float = 0.98
+
+    # Checkpointing
+    checkpoint_interval: int = 1000
+    checkpoint_dir: str = "checkpoints/"
+
+    # Gradient clipping
+    grad_clip_norm: float = 1.0
+
+    # AMP (float32 forward, float64 accumulation)
+    use_amp: bool = False
 
 
 def linear_init_parameters(
@@ -76,9 +185,33 @@ def linear_init_parameters(
     xt_reg: float = 1e-4,
     fid_weight: float = 0.5,
 ):
-    """
-    Precondition `static_phases` and `xtalk` on (I_train -> U_mag_train) with L-BFGS.
-    Keeps the current parameters if the fidelity does not improve.
+    """Precondition `static_phases` and `xtalk` on (I_train -> U_mag_train) with L-BFGS.
+
+    Performs a limited-memory BFGS optimization to find initial values for
+    static phases and crosstalk matrix that minimize the MSE + fidelity loss
+    on the training data. Keeps the current parameters if fidelity does not improve.
+
+    Parameters
+    ----------
+    model : Mesh
+        Photonic processor model instance.
+    I_train : torch.Tensor
+        Training currents of shape (B, P) in mA.
+    U_mag_train : torch.Tensor
+        Target amplitude matrices of shape (B, N, N).
+    current_2pi : float, optional
+        Current for 2π phase shift, used for crosstalk initialization. Default is 10.0.
+    max_iter : int, optional
+        Maximum L-BFGS iterations. Default is 60.
+    xt_reg : float, optional
+        L2 regularization weight for crosstalk matrix. Default is 1e-4.
+    fid_weight : float, optional
+        Weight for fidelity term in loss. Default is 0.5.
+
+    Returns
+    -------
+    None
+        Updates model parameters in-place if fidelity improves.
     """
     dtype, device = model.dtype, model.device
 
@@ -145,6 +278,22 @@ def linear_init_parameters(
 
 
 def apply_constraints(model):
+    """Enforce physical parameter constraints in-place.
+
+    Applies the following constraints to maintain physical validity:
+    - Crosstalk matrix: absolute values with correct sign structure
+    - Non-linear factor: absolute values (for non-linear models)
+
+    Parameters
+    ----------
+    model : Mesh
+        Photonic processor model instance.
+
+    Returns
+    -------
+    None
+        Modifies model parameters in-place.
+    """
     # in-line updates
     with torch.no_grad():
         model.xtalk.abs_().mul_(model.xtalk_sign)
@@ -153,17 +302,47 @@ def apply_constraints(model):
 
 
 def state_dict_to_cpu(model):
-    """
-    Detached CPU copy of the model state_dict. Keeping checkpoints on the CPU makes the saved pickle
-    loadable on machines without CUDA, and does not hold GPU memory. `load_state_dict` copies the
+    """Create detached CPU copy of model state dict for checkpointing.
+
+    Keeping checkpoints on the CPU makes the saved pickle loadable on machines
+    without CUDA, and does not hold GPU memory. `load_state_dict` copies the
     tensors back onto whatever device the model lives on.
+
+    Parameters
+    ----------
+    model : torch.nn.Module
+        Model instance.
+
+    Returns
+    -------
+    OrderedDict
+        CPU tensors detached from computation graph.
     """
     sd = model.state_dict()
     return type(sd)((k, v.detach().cpu().clone()) for k, v in sd.items())
 
 
 def _plot_lr_finder(lrs, losses, optimal_lr, optimal_loss, noise_idx):
-    """Plot the LR range test curve with the optimal and noise-onset points marked."""
+    """Plot the LR range test curve with the optimal and noise-onset points marked.
+
+    Parameters
+    ----------
+    lrs : list of float
+        Learning rates at each step.
+    losses : list of float
+        Loss values at each step.
+    optimal_lr : float
+        Learning rate at steepest descent point.
+    optimal_loss : float
+        Loss value at optimal LR.
+    noise_idx : int
+        Index where loss gradient turns positive (noise onset).
+
+    Returns
+    -------
+    None
+        Displays matplotlib figure.
+    """
     plt.figure(figsize=(8, 5))
     plt.plot(lrs, losses, label='Raw Loss', color='blue')
     plt.scatter(
@@ -203,16 +382,43 @@ def lr_finder(
     steps: int = 100,
     plot_result: bool = True,
 ) -> float:
-    """
-    Classic LR range test: ramp the learning rate exponentially from
-    `init_lr` to `max_lr` over `steps` optimizer steps, and pick the LR at
-    the steepest point of descent *before* the loss starts climbing back up
-    (which marks the onset of the noise-dominated regime).
+    """Classic learning rate range test for optimal LR selection.
+
+    Ramps the learning rate exponentially from `init_lr` to `max_lr` over
+    `steps` optimizer steps, and picks the LR at the steepest point of
+    descent *before* the loss starts climbing back up (which marks the
+    onset of the noise-dominated regime).
 
     The model/optimizer state is restored to its pre-test values before
     returning, so this is a non-destructive probe.
+
+    Parameters
+    ----------
+    model : torch.nn.Module
+        Model to test.
+    optimizer : torch.optim.Optimizer
+        Optimizer instance (will be modified and restored).
+    criterion : Callable
+        Loss function taking (pred, target) and returning scalar loss.
+    i_train : torch.Tensor
+        Training input currents of shape (B, P).
+    u_target_train : torch.Tensor
+        Target amplitudes of shape (B, N, N).
+    init_lr : float, optional
+        Starting learning rate. Default is 1e-7.
+    max_lr : float, optional
+        Maximum learning rate. Default is 1.0.
+    steps : int, optional
+        Number of LR steps. Default is 100.
+    plot_result : bool, optional
+        Whether to display the LR finder plot. Default is True.
+
+    Returns
+    -------
+    float
+        Optimal learning rate (at steepest descent before noise onset).
     """
-    initial_state = copy.deepcopy(model.state_dict())
+    initial_state = state_dict_to_cpu(model)
     initial_optim = copy.deepcopy(optimizer.state_dict())
 
     param_group = optimizer.param_groups[0]
@@ -243,18 +449,24 @@ def lr_finder(
         losses.append(loss_val)
         param_group['lr'] *= mult
 
-    loss_grads = np.gradient(losses)
+    # Need at least 2 points for gradient
+    if len(losses) < 2:
+        # Fallback: use the last LR before divergence or init_lr
+        optimal_lr = lrs[-1] if lrs else init_lr
+        optimal_loss = losses[-1] if losses else math.inf
+    else:
+        loss_grads = np.gradient(losses)
 
-    # First index (after a 5-step warm-up) where the loss gradient turns
-    # positive: the loss starts climbing again and noise dominates.
-    rising = np.flatnonzero(loss_grads[5:] > 0)
-    noise_idx = int(rising[0]) + 5 if rising.size else len(losses) - 1
+        # First index (after a 5-step warm-up) where the loss gradient turns
+        # positive: the loss starts climbing again and noise dominates.
+        rising = np.flatnonzero(loss_grads[5:] > 0)
+        noise_idx = int(rising[0]) + 5 if rising.size else len(losses) - 1
 
-    # Steepest descent before the noise onset (signal-dominated regime).
-    steepest_idx = 0 if noise_idx < 2 else int(np.argmin(loss_grads[:noise_idx]))
+        # Steepest descent before the noise onset (signal-dominated regime).
+        steepest_idx = 0 if noise_idx < 2 else int(np.argmin(loss_grads[:noise_idx]))
 
-    optimal_lr = lrs[steepest_idx]
-    optimal_loss = losses[steepest_idx]
+        optimal_lr = lrs[steepest_idx]
+        optimal_loss = losses[steepest_idx]
 
     # Restore the model/optimizer exactly as they were before the sweep.
     model.load_state_dict(initial_state)
@@ -268,9 +480,25 @@ def lr_finder(
 
 
 def reinitialize_model_parameters(model, current_2pi: float) -> None:
-    """Reinitializes photonic processor static phases randomly in [0, 2π) and resets
-    the cross-talk matrix to ideal diagonal coupling, applying structural masks.
-    Sigma is set to π/4 everywhere.
+    """Reinitialize model parameters to random/ideal values.
+
+    Resets the photonic processor to a known initial state:
+    - Static phases: random uniform in [0, 2π)
+    - Crosstalk matrix: ideal diagonal coupling scaled for 2π phase shift
+    - Beam splitters: all set to π/4 (balanced)
+    - Non-linear factor: zeroed and frozen
+
+    Parameters
+    ----------
+    model : Mesh
+        Photonic processor model instance.
+    current_2pi : float
+        Current in mA that produces a 2π phase shift, used for crosstalk scaling.
+
+    Returns
+    -------
+    None
+        Modifies model parameters in-place.
     """
     with torch.no_grad():
         # Random uniform phases in [0, 2π) to explore diverse basins
@@ -303,48 +531,207 @@ def reinitialize_model_parameters(model, current_2pi: float) -> None:
 
 
 class CrosstalkManager:
-    DIAG_TOLERANCE = 0.50  # max deviation of a diagonal entry from the reference diagonal
-    OFFDIAG_LIMIT = 0.30  # max off-diagonal entry, as a fraction of the reference diagonal
-    OFFDIAG_RESET = 0.10  # value an offending off-diagonal is reset to
+    """Stable, mesh-aware crosstalk anomaly detection and correction.
 
-    @staticmethod
-    def analyze_anomalies(model):
+    Detects and corrects anomalous crosstalk coefficients using per-row
+    statistics with hysteresis to prevent false positives from transient
+    optimization artifacts.
+
+    Attributes
+    ----------
+    DIAG_TOLERANCE : float
+        Maximum deviation of a diagonal entry from the row median (200%).
+    OFFDIAG_LIMIT : float
+        Maximum off-diagonal entry as fraction of row median (200%).
+    OFFDIAG_RESET : float
+        Value to reset offending off-diagonals to (10% of median).
+    MIN_VIOLATIONS : int
+        Consecutive violations required before reset (hysteresis).
+    ABS_DIAG_MIN : float
+        Absolute minimum for diagonal entries (1e-4).
+    ABS_OFFDIAG_MAX : float
+        Absolute maximum for off-diagonal entries (1.0).
+    violation_counts : torch.Tensor or None
+        Tracks consecutive violations per matrix element.
+
+    Methods
+    -------
+    analyze_anomalies
+        Per-row analysis for mesh-aware thresholds.
+    reset_anomalies
+        Reset confirmed anomalies with hysteresis tracking.
+    """
+
+    DIAG_TOLERANCE = 2.00  # max deviation of a diagonal entry from the row median (200%)
+    OFFDIAG_LIMIT = 2.00  # max off-diagonal entry, as a fraction of the row median (200%)
+    OFFDIAG_RESET = 0.10  # value an offending off-diagonal is reset to
+    MIN_VIOLATIONS = 3  # hysteresis: require N consecutive violations before reset
+    ABS_DIAG_MIN = 1e-4  # absolute minimum for diagonal (avoid flagging near-zero)
+    ABS_OFFDIAG_MAX = 1.0  # absolute maximum for off-diagonal (flag only truly large)
+
+    def __init__(self):
+        self.violation_counts = None
+
+    def analyze_anomalies(self, model):
+        """Per-row analysis for mesh-aware thresholds.
+
+        Computes per-row median of diagonal crosstalk entries and flags
+        anomalies based on relative deviation from median or absolute thresholds.
+
+        Parameters
+        ----------
+        model : Mesh
+            Photonic processor model instance.
+
+        Returns
+        -------
+        tuple
+            (bad_diag_mask, bad_offdiag_mask, row_medians) where:
+            - bad_diag_mask: Boolean mask for anomalous diagonal entries
+            - bad_offdiag_mask: Boolean mask for anomalous off-diagonal entries
+            - row_medians: Per-row median of diagonal entries
+        """
         with torch.no_grad():
             used = model.xtalk_mask.bool()
-            diag_used = used.diagonal()
+            P = model.n_phases
+
+            # Per-row median of diagonal (only where mask is True)
             diag = model.xtalk.diagonal().abs()
-            ref_diag = diag[diag_used].median().clamp_min(1e-8) if diag_used.any() else diag.new_tensor(1e-8)
-            bad_diag = diag_used & ((diag - ref_diag).abs() > CrosstalkManager.DIAG_TOLERANCE * ref_diag)
-            offdiag_used = used & ~torch.eye(used.shape[0], dtype=torch.bool, device=used.device)
-            bad_off = offdiag_used & (model.xtalk.abs() > CrosstalkManager.OFFDIAG_LIMIT * ref_diag)
-            return bad_diag, bad_off, ref_diag
+            row_medians = torch.full((P,), 1e-8, device=diag.device, dtype=diag.dtype)
+            for i in range(P):
+                row_mask = used[i]
+                if row_mask.any():
+                    row_medians[i] = diag[row_mask].median().clamp_min(1e-8)
 
-    @staticmethod
-    def reset_anomalies(model, bad_diag_mask, bad_offdiag_mask, ref_diag):
+            # Bad diagonals: deviation from row median OR absolute threshold
+            diag_used = used.diagonal()
+            bad_diag_rel = (diag - row_medians).abs() > self.DIAG_TOLERANCE * row_medians
+            bad_diag_abs = diag_used & (diag < self.ABS_DIAG_MIN)
+            bad_diag = diag_used & (bad_diag_rel | bad_diag_abs)
+
+            # Bad off-diagonals: compare to row median OR absolute threshold
+            offdiag_used = used & ~torch.eye(P, dtype=torch.bool, device=used.device)
+            bad_off_rel = model.xtalk.abs() > self.OFFDIAG_LIMIT * row_medians.unsqueeze(1)
+            bad_off_abs = offdiag_used & (model.xtalk.abs() > self.ABS_OFFDIAG_MAX)
+            bad_off = offdiag_used & (bad_off_rel | bad_off_abs)
+
+            return bad_diag, bad_off, row_medians
+
+    def reset_anomalies(self, model, bad_diag_mask, bad_offdiag_mask, row_medians):
+        """Reset confirmed anomalies with hysteresis tracking.
+
+        Applies corrections to confirmed anomalous crosstalk entries:
+        - Off-diagonals: reset to 10% of row median with correct sign
+        - Diagonals: reset to row median with correct sign
+        - Corresponding static phases: re-randomized in [0, 2π)
+
+        Parameters
+        ----------
+        model : Mesh
+            Photonic processor model instance.
+        bad_diag_mask : torch.Tensor
+            Boolean mask for anomalous diagonal entries.
+        bad_offdiag_mask : torch.Tensor
+            Boolean mask for anomalous off-diagonal entries.
+        row_medians : torch.Tensor
+            Per-row median of diagonal crosstalk entries.
+
+        Returns
+        -------
+        int
+            Number of confirmed anomalous elements that were reset.
+        """
         with torch.no_grad():
+            P = model.n_phases
             sign = model.xtalk_sign
-            model.xtalk[bad_offdiag_mask] = sign[bad_offdiag_mask] * CrosstalkManager.OFFDIAG_RESET * ref_diag
-            model.xtalk.diagonal()[bad_diag_mask] = sign.diagonal()[bad_diag_mask] * ref_diag
 
-            sp_mask = bad_diag_mask & model.static_phases_mask.bool()
-            n = sp_mask.sum().item()
-            if n > 0:
-                model.static_phases[sp_mask] = (
-                    torch.rand(n, device=model.static_phases.device, dtype=model.static_phases.dtype) * 2 * torch.pi
-                )
+            # Initialize violation counter if needed
+            if self.violation_counts is None:
+                self.violation_counts = torch.zeros((P, P), device=model.xtalk.device, dtype=torch.long)
+
+            # Track violations for hysteresis
+            total_bad = bad_diag_mask | bad_offdiag_mask
+            self.violation_counts[total_bad] += 1
+            self.violation_counts[~total_bad] = 0
+
+            # Only reset where violations exceed threshold
+            confirmed_bad = total_bad & (self.violation_counts >= self.MIN_VIOLATIONS)
+
+            if confirmed_bad.any():
+                confirmed_off = confirmed_bad & ~torch.eye(P, dtype=torch.bool, device=confirmed_bad.device)
+                confirmed_diag = confirmed_bad.diagonal()
+
+                # Get row indices for off-diagonal elements to index row_medians correctly
+                off_rows, off_cols = confirmed_off.nonzero(as_tuple=True)
+                model.xtalk[confirmed_off] = sign[confirmed_off] * self.OFFDIAG_RESET * row_medians[off_rows]
+                model.xtalk.diagonal()[confirmed_diag] = sign.diagonal()[confirmed_diag] * row_medians[confirmed_diag]
+
+                sp_mask = confirmed_diag & model.static_phases_mask.bool()
+                n = sp_mask.sum().item()
+                if n > 0:
+                    model.static_phases[sp_mask] = (
+                        torch.rand(n, device=model.static_phases.device, dtype=model.static_phases.dtype) * 2 * torch.pi
+                    )
+
+                # Reset violation counts for fixed elements
+                self.violation_counts[confirmed_bad] = 0
+
+            return int(confirmed_bad.sum().item())
 
 
 class Trainer:
+    """Single-epoch training loop with optimizer and scheduler management.
+
+    Handles forward/backward passes, gradient clipping, constraint enforcement,
+    and learning rate scheduling for photonic processor calibration.
+
+    Attributes
+    ----------
+    model : Mesh
+        Photonic processor model being trained.
+    config : TrainingConfig
+        Training hyperparameters.
+    criterion : torch.nn.Module
+        Loss function (MSE by default).
+    optimizer : torch.optim.Optimizer or None
+        Adam optimizer (fused on CUDA).
+    scheduler : torch.optim.lr_scheduler.ReduceLROnPlateau or None
+        Learning rate scheduler.
+    scaler : torch.cuda.amp.GradScaler or None
+        AMP gradient scaler for mixed precision training.
+
+    Methods
+    -------
+    init_optimizer
+        Initialize or reinitialize optimizer and scheduler.
+    train_one_epoch
+        Execute one training epoch.
+    evaluate
+        Evaluate model on test data.
+    """
+
     def __init__(self, model, config: TrainingConfig):
         self.model = model
         self.config = config
         self.criterion = torch.nn.MSELoss()
         self.optimizer = None
         self.scheduler = None
+        self.scaler = torch.cuda.amp.GradScaler() if config.use_amp and model.device.type == "cuda" else None
 
-        self.init_optimizer(lr=1e-7)
+        self.init_optimizer(lr=config.initial_lr)
 
     def init_optimizer(self, lr: float):
+        """Initialize or reinitialize optimizer and scheduler.
+
+        Parameters
+        ----------
+        lr : float
+            Learning rate for Adam optimizer.
+
+        Returns
+        -------
+        None
+        """
         params = list(self.model.parameters())
         try:
             # Fused Adam: one kernel for all parameters instead of several per parameter (CUDA only).
@@ -358,6 +745,25 @@ class Trainer:
         )
 
     def train_one_epoch(self, i_train, u_train) -> float:
+        """Execute one training epoch.
+
+        Parameters
+        ----------
+        i_train : torch.Tensor
+            Training currents of shape (B, P).
+        u_train : torch.Tensor
+            Target amplitudes of shape (B, N, N).
+
+        Returns
+        -------
+        float
+            Training loss value.
+
+        Raises
+        ------
+        ValueError
+            If optimizer or scheduler not initialized.
+        """
         if self.optimizer is None or self.scheduler is None:
             raise ValueError(
                 "Set the optimizer and scheduler before proceeding with training:\n",
@@ -367,11 +773,22 @@ class Trainer:
         self.model.train()
         self.optimizer.zero_grad()
 
-        pred = self.model(i_train)
-        loss = self.criterion(pred, u_train)
+        if self.scaler is not None:
+            with torch.cuda.amp.autocast(dtype=torch.float32):
+                pred = self.model(i_train)
+                loss = self.criterion(pred, u_train)
+            self.scaler.scale(loss).backward()
+            self.scaler.unscale_(self.optimizer)
+            torch.nn.utils.clip_grad_norm_(self.model.parameters(), self.config.grad_clip_norm)
+            self.scaler.step(self.optimizer)
+            self.scaler.update()
+        else:
+            pred = self.model(i_train)
+            loss = self.criterion(pred, u_train)
+            loss.backward()
+            torch.nn.utils.clip_grad_norm_(self.model.parameters(), self.config.grad_clip_norm)
+            self.optimizer.step()
 
-        loss.backward()
-        self.optimizer.step()
         apply_constraints(self.model)
 
         loss_val = loss.item()
@@ -379,14 +796,80 @@ class Trainer:
         return loss_val
 
     def evaluate(self, i_test, u_test) -> float:
+        """Evaluate model fidelity on test data.
+
+        Parameters
+        ----------
+        i_test : torch.Tensor
+            Test currents of shape (B, P).
+        u_test : torch.Tensor
+            Target amplitudes of shape (B, N, N).
+
+        Returns
+        -------
+        float
+            Mean amplitude fidelity on test set.
+        """
         self.model.eval()
         with torch.no_grad():
-            pred_test = self.model(i_test)
+            if self.scaler is not None:
+                with torch.cuda.amp.autocast(dtype=torch.float32):
+                    pred_test = self.model(i_test)
+            else:
+                pred_test = self.model(i_test)
             fid = amplitude_fidelity(u_test, pred_test).mean().item()
         return fid
 
 
 class TrainingPipeline:
+    """High-level training pipeline with physics-informed initialization,
+    curriculum learning, crosstalk anomaly detection, and checkpointing.
+
+    Orchestrates the full calibration workflow for photonic processors:
+    - Physics-informed parameter initialization from analytical decomposition
+    - Learning rate range test for optimal LR selection
+    - Epoch training with periodic evaluation and curriculum learning
+    - Crosstalk anomaly detection with hysteresis-based repair
+    - Escape mechanism for stagnation recovery
+    - Checkpoint save/load for resumable training
+
+    Attributes
+    ----------
+    trainer : Trainer
+        Training loop instance.
+    config : TrainingConfig
+        Training hyperparameters.
+    best_overall_fidelity : float
+        Best test fidelity achieved.
+    best_weights : OrderedDict or None
+        CPU state dict of best model weights.
+    loss_history : dict
+        Training loss history with epochs.
+    eval_history : dict
+        Evaluation history (epoch, train/test fidelity, LR).
+    xtalk_history : dict
+        Crosstalk repair history (epoch, count of ill elements).
+    xtalk_manager : CrosstalkManager
+        Crosstalk anomaly detector.
+
+    Methods
+    -------
+    run
+        Execute full training pipeline.
+    _physics_informed_init
+        Initialize parameters using analytical decomposition.
+    _repair_crosstalk
+        Detect and repair anomalous crosstalk coefficients.
+    _set_seeds
+        Set random seeds for reproducibility.
+    _save_checkpoint
+        Save training checkpoint to disk.
+    _load_checkpoint
+        Load training checkpoint from disk.
+    plot_training_results
+        Plot training metrics and crosstalk repairs.
+    """
+
     def __init__(self, trainer: Trainer, config: TrainingConfig):
         self.trainer = trainer
         self.config = config
@@ -394,199 +877,406 @@ class TrainingPipeline:
         self.best_weights = None
         self.loss_history = {"epoch": [], "loss": []}
         self.eval_history = {"epoch": [], "fid_train": [], "fid_test": [], "lr": []}
+        self.xtalk_history = {"epoch": [], "n_ill": []}
+        self.xtalk_manager = CrosstalkManager()
+        self._checkpoint_path = pathlib.Path(config.checkpoint_dir)
+        self._checkpoint_path.mkdir(parents=True, exist_ok=True)
 
-    def run_multi_start(self, train_data, test_data):
+    def run(self, train_data, test_data, resume_from: str | None = None, data_filepath: str | None = None):
+        """Execute full training pipeline with physics-informed initialization.
+
+        Parameters
+        ----------
+        train_data : tuple[torch.Tensor, torch.Tensor]
+            Training data as (i_train, u_train) where:
+            - i_train: currents of shape (B_train, P)
+            - u_train: target amplitudes of shape (B_train, N, N)
+        test_data : tuple[torch.Tensor, torch.Tensor]
+            Test data as (i_test, u_test) with same shapes.
+        resume_from : str, optional
+            Path to checkpoint file for resuming training.
+        data_filepath : str, optional
+            Path to dataset file for loading theoretical unitaries during
+            physics-informed initialization.
+
+        Returns
+        -------
+        tuple
+            (success, epochs_run, best_fidelity) where:
+            - success: True if target fidelity reached, False otherwise
+            - epochs_run: number of epochs completed
+            - best_fidelity: highest test fidelity achieved
+        """
         i_train, u_train = train_data
         i_test, u_test = test_data
 
-        linear_init_parameters(processor, *train_bundle)
+        # Set seeds for reproducibility
+        self._set_seeds(self.config.seed)
 
-        # Re-init and Find LR
-        reinitialize_model_parameters(self.trainer.model, self.config.current_2pi)
+        # Resume from checkpoint if provided
+        start_epoch = 0
+        if resume_from:
+            start_epoch = self._load_checkpoint(resume_from)
+            print(f"Resumed from epoch {start_epoch}")
+
+        # Physics-informed initialization (replaces random reinit)
+        self._physics_informed_init(i_train, u_train, data_filepath)
+
+        # LR Finder
+        print(" Running LR Finder ".center(120, '-'))
         opt_lr = lr_finder(
             model=self.trainer.model,
             optimizer=self.trainer.optimizer,
             criterion=self.trainer.criterion,
             i_train=i_train,
             u_target_train=u_train,
+            init_lr=1e-7,
+            max_lr=self.config.max_lr,
+            steps=100,
+            plot_result=False,
         )
+        print(f"Optimal LR: {opt_lr:.2e}")
         self.trainer.init_optimizer(opt_lr)
 
-        global_epoch = 0
-        while global_epoch < self.config.max_global_epochs:
-            for start_idx in range(self.config.num_starts):
-                print(f" START {start_idx + 1}/{self.config.num_starts} ".center(120, '-'))
-
-                # Start Training Loop
-                success, epochs_spent, best_fid = self._execute_start(
-                    i_train, u_train, i_test, u_test, opt_lr, current_epoch=global_epoch
-                )
-                global_epoch += epochs_spent
-
-                if success:
-                    print(f"Target fidelity achieved in start {start_idx+1}!\n")
-                    break
-                else:
-                    print(f" [EOS] Best achieved fidelity: {best_fid:.4f} ".center(120, '-'), "\n")
-
-                # Re-init and Find LR
-                reinitialize_model_parameters(self.trainer.model, self.config.current_2pi)
-                opt_lr = lr_finder(
-                    model=self.trainer.model,
-                    optimizer=self.trainer.optimizer,
-                    criterion=self.trainer.criterion,
-                    i_train=i_train,
-                    u_target_train=u_train,
-                    plot_result=False,
-                )
-                self.trainer.init_optimizer(opt_lr)
-            break
-
-    def _repair_crosstalk(self, restart_lr: float | None = None) -> int:
-        """Look for anomalous cross-talk coefficients and reset them (bad diagonals also get new random static
-        phases). Returns the number of ill elements found, 0 meaning that nothing was touched.
-
-        ``restart_lr``: if given, Adam is restarted from this learning rate (fresh moments and scheduler). The periodic
-        check does not need it: the optimizer state is still valid, and restarting it costs more than it brings.
-        """
-        model = self.trainer.model
-        bad_diag, bad_off, mean_diag = CrosstalkManager.analyze_anomalies(model)
-        n_ill = int(bad_diag.sum() + bad_off.sum())
-        if n_ill:
-            CrosstalkManager.reset_anomalies(model, bad_diag, bad_off, mean_diag)
-            if restart_lr is not None:
-                self.trainer.init_optimizer(restart_lr)
-        return n_ill
-
-    def _execute_start(self, i_train, u_train, i_test, u_test, opt_lr, current_epoch) -> tuple[bool, int, float]:
-        best_loss_this_start = float('inf')
-        best_fid_this_start = -1
+        # Training loop
+        best_loss = float('inf')
         epochs_no_improve = 0
         escape_attempts = 0
         nl_frozen = True
         sigma_frozen = True
-        old_epoch = current_epoch
 
         start_time = time.perf_counter()
-        while current_epoch < self.config.max_global_epochs:
-            current_epoch += 1
+
+        for epoch in range(start_epoch + 1, self.config.max_epochs + 1):
             loss = self.trainer.train_one_epoch(i_train, u_train)
 
-            # Stagnation Tracking
-            if loss < best_loss_this_start * (1.0 - self.config.min_loss_rel_delta):
-                # if loss < best_loss_this_start - self.config.min_loss_delta:
-                best_loss_this_start, epochs_no_improve = loss, 0
+            # Stagnation tracking
+            if loss < best_loss * (1.0 - self.config.min_loss_rel_delta):
+                best_loss, epochs_no_improve = loss, 0
             else:
                 epochs_no_improve += 1
 
-            if current_epoch <= 1_000:
-                xtci = self.config.xt_check_interval // 9
-            else:
-                xtci = self.config.xt_check_interval
-
-            if self.config.xt_check_interval and (current_epoch - old_epoch) % xtci == 0:
+            # Periodic crosstalk check (independent of evaluation)
+            if self.config.xt_check_interval and epoch % self.config.xt_check_interval == 0:
                 n_ill = self._repair_crosstalk()
-                if n_ill > self.trainer.model.n_modes // 2 and xtci >= self.config.xt_check_interval:
-                    print(f"XT FIX [periodic] - Found {n_ill} ill-elements in cross-talk matrix.")
+                self.xtalk_history["epoch"].append(epoch)
+                self.xtalk_history["n_ill"].append(n_ill)
+                if n_ill > self.trainer.model.n_modes // 2:
+                    print(f"XT FIX [periodic @ epoch {epoch}] - Found {n_ill} ill-elements in cross-talk matrix.")
                     epochs_no_improve = 0
 
-            # Evaluation & Curriculum learning only if not periodic xtalk fix occurred
-            elif current_epoch % self.config.check_interval == 0 and current_epoch != 0:
+            # Evaluation & curriculum learning
+            if epoch % self.config.check_interval == 0 and epoch != 0:
                 current_time = time.perf_counter()
                 elapsed_time = current_time - start_time
                 start_time = current_time
 
                 fid_train = self.trainer.evaluate(i_train, u_train)
                 fid_test = self.trainer.evaluate(i_test, u_test)
+
+                current_lr = self.trainer.optimizer.param_groups[0]['lr']
                 print(
-                    f" Global Epoch {current_epoch:7d} |",
-                    f"LR: {self.trainer.optimizer.param_groups[0]['lr']:.2e} |",
+                    f" Epoch {epoch:7d} |",
+                    f"LR: {current_lr:.2e} |",
                     f"Train Fid: {fid_train:.5f} |",
                     f"Test Fid: {fid_test:.5f} |",
                     f"Loss: {loss:.2e} |",
-                    f"Time/Epoch: {elapsed_time * 1000 /self.config.check_interval:3.2f} ms",
+                    f"Time/Epoch: {elapsed_time * 1000 / self.config.check_interval:3.2f} ms",
                 )
 
-                self.eval_history["epoch"].append(current_epoch)
+                self.eval_history["epoch"].append(epoch)
                 self.eval_history["fid_train"].append(fid_train)
                 self.eval_history["fid_test"].append(fid_test)
-                self.eval_history["lr"].append(self.trainer.optimizer.param_groups[0]['lr'])
+                self.eval_history["lr"].append(current_lr)
 
-                self.loss_history["epoch"].append(current_epoch)
+                self.loss_history["epoch"].append(epoch)
                 self.loss_history["loss"].append(loss)
 
+                # Check target fidelity
                 if fid_test >= self.config.target_fidelity:
-                    return True, current_epoch - old_epoch, fid_test
-                if fid_test >= best_fid_this_start:
-                    best_fid_this_start = fid_test
+                    print(f"\nTarget fidelity {self.config.target_fidelity} achieved at epoch {epoch}!")
+                    self._save_checkpoint(epoch, is_best=True)
+                    return True, epoch, fid_test
+
+                # Track best fidelity
+                if fid_test >= self.best_overall_fidelity:
+                    self.best_overall_fidelity = fid_test
+                    self.best_weights = state_dict_to_cpu(self.trainer.model)
 
                 # Curriculum learning: non-linear factor
-                if self.trainer.model.non_linear and fid_test > 0.99 and nl_frozen:
-                    print(" [ FID > 0.99 ] - Unfreezing phase shifters non-linear factors learning. ".center(120, '-'))
+                if self.trainer.model.non_linear and fid_test > self.config.nl_unfreeze_fid and nl_frozen:
+                    print(
+                        f" [ FID > {self.config.nl_unfreeze_fid} ] - Unfreezing non-linear factors. ".center(120, '-')
+                    )
                     self.trainer.model.nl_factor.requires_grad = True
                     nl_frozen = False
 
                 # Curriculum learning: unbalanced beam splitters
-                if self.trainer.model.unbalanced_beam_splitters and fid_test > 0.98 and sigma_frozen:
-                    print(" [ FID > 0.98 ] - Unfreezing splitting ratios learning. ".center(120, '-'))
+                if (
+                    self.trainer.model.unbalanced_beam_splitters
+                    and fid_test > self.config.sigma_unfreeze_fid
+                    and sigma_frozen
+                ):
+                    print(
+                        f" [ FID > {self.config.sigma_unfreeze_fid} ] - Unfreezing splitting ratios. ".center(120, '-')
+                    )
                     self.trainer.model.sigma.requires_grad = True
                     sigma_frozen = False
 
-                # Save best weights globally
-                if fid_test > self.best_overall_fidelity:
-                    self.best_overall_fidelity = fid_test
-                    self.best_weights = {k: v.clone() for k, v in self.trainer.model.state_dict().items()}
+            # Checkpointing
+            if epoch % self.config.checkpoint_interval == 0:
+                self._save_checkpoint(epoch)
 
-            # Escape Logic
+            # Escape logic
             if epochs_no_improve >= self.config.escape_patience:
                 if escape_attempts >= self.config.max_escape_attempts:
-                    print("Max escape attempts reached. Abandoning start.")
-                    return False, current_epoch - old_epoch, best_fid_this_start
+                    print(f"\nMax escape attempts ({self.config.max_escape_attempts}) reached. Stopping.")
+                    break
 
-                # Check cross-talk matrix
                 n_ill = self._repair_crosstalk(restart_lr=opt_lr)
+                self.xtalk_history["epoch"].append(epoch)
+                self.xtalk_history["n_ill"].append(n_ill)
                 if n_ill:
                     escape_attempts += 1
                     epochs_no_improve = 0
                     print(
-                        f"XT FIX [{escape_attempts}/{self.config.max_escape_attempts}] -",
-                        f"Found {n_ill} ill-elements in cross-talk matrix.",
+                        f"XT FIX [escape {escape_attempts}/{self.config.max_escape_attempts} @ epoch {epoch}] -",
+                        f"Found {n_ill} ill-elements in cross-talk matrix. Restarting LR to {opt_lr:.2e}.",
                     )
                 else:
-                    print("Stagnation detected but no anomalies found. Moving to next start.\n")
-                    return False, current_epoch - old_epoch, best_fid_this_start
+                    print(f"\nStagnation at epoch {epoch} but no crosstalk anomalies found. Stopping.")
+                    break
 
-        return False, current_epoch - old_epoch, best_fid_this_start
+        print(f"\nTraining completed. Best test fidelity: {self.best_overall_fidelity:.5f}")
+        if self.best_weights is not None:
+            self.trainer.model.load_state_dict(self.best_weights)
+        return False, self.config.max_epochs, self.best_overall_fidelity
+
+    def _physics_informed_init(self, i_train, u_train, data_filepath: str | None = None):
+        """Physics-informed initialization using analytical decomposition on theoretical unitaries.
+
+        Loads a reference unitary matrix (from data file or training sample), decomposes
+        it to obtain target phases, and initializes model parameters:
+        - static_phases: set to decomposed phases
+        - xtalk: ideal diagonal matrix scaled for 2π phase shift at current_2pi
+        - sigma: all set to π/4 (balanced)
+        - nl_factor: zeroed and frozen
+
+        Parameters
+        ----------
+        i_train : torch.Tensor
+            Training currents of shape (B, P).
+        u_train : torch.Tensor
+            Training target amplitudes of shape (B, N, N).
+        data_filepath : str, optional
+            Path to pickle file containing 'u_the' key with theoretical unitaries.
+            If None, falls back to first training sample.
+
+        Returns
+        -------
+        None
+            Modifies model parameters in-place.
+        """
+        print(" Physics-Informed Initialization ".center(120, '-'))
+        model = self.trainer.model
+
+        with torch.no_grad():
+            # Try to load theoretical unitaries from data file for proper decomposition
+            u_ref = None
+            if data_filepath:
+                try:
+                    with open(data_filepath, "rb") as f:
+                        data = pickle.load(f)
+                        u_the = data["u_the"]  # Complex unitary matrices (batch)
+                        # Use first sample which is guaranteed unitary, not the mean
+                        u_ref = u_the[0]
+                        u_ref = make_real_border(u_ref.unsqueeze(0))[0].squeeze(0)
+                        print(f"  Loaded theoretical unitary from {data_filepath}")
+                except Exception as e:
+                    print(f"  Could not load theoretical unitaries: {e}")
+
+            # Fallback: use a single sample from training data (amplitude-only after sinkhorn)
+            if u_ref is None:
+                u_ref = u_train[0]
+                u_ref = make_real_border(u_ref.unsqueeze(0))[0].squeeze(0)
+                print("  Using first training sample as reference (amplitude-only)")
+
+            # Decompose to get target phases
+            try:
+                phases_target = model.phases_from_U(u_ref, target_infidelity=1e-6)
+                print(
+                    f"  Decomposition successful. Phase stats: mean={phases_target.mean():.3f}, std={phases_target.std():.3f}"
+                )
+
+                # With ideal diagonal crosstalk, phases ≈ static_phases (since I2 @ xtalk_diag is small initially)
+                # So we can directly use decomposed phases as initial static_phases
+                ideal_xtalk = torch.eye(model.n_phases, device=model.device, dtype=model.dtype)
+                ideal_xtalk *= model.xtalk_mask.to(model.dtype)
+                ideal_xtalk *= 2 * torch.pi / (self.config.current_2pi**2)
+
+                model.static_phases.copy_(phases_target)
+                model.xtalk.copy_(ideal_xtalk)
+
+                # Reset other params
+                model.sigma.fill_(torch.pi / 4)
+                model.M = model._compute_mixing_layer()
+                if model.unbalanced_beam_splitters:
+                    model.sigma.requires_grad = False
+                if model.non_linear:
+                    model.nl_factor.zero_()
+                    model.nl_factor.requires_grad = False
+
+                apply_constraints(model)
+                print("  Physics-informed init complete.")
+            except Exception as e:
+                print(f"  Decomposition failed ({e}), falling back to random init.")
+                reinitialize_model_parameters(model, self.config.current_2pi)
+
+    def _repair_crosstalk(self, restart_lr: float | None = None) -> int:
+        """Detect and repair anomalous cross-talk coefficients.
+
+        Uses CrosstalkManager to analyze per-row crosstalk statistics and reset
+        anomalous entries with hysteresis tracking. Optionally reinitializes
+        optimizer with a new learning rate.
+
+        Parameters
+        ----------
+        restart_lr : float, optional
+            If provided and anomalies are found, reinitialize optimizer with
+            this learning rate.
+
+        Returns
+        -------
+        int
+            Number of confirmed anomalous elements that were reset.
+        """
+        model = self.trainer.model
+        bad_diag, bad_off, row_medians = self.xtalk_manager.analyze_anomalies(model)
+        n_ill = self.xtalk_manager.reset_anomalies(model, bad_diag, bad_off, row_medians)
+        if n_ill and restart_lr is not None:
+            self.trainer.init_optimizer(restart_lr)
+        return n_ill
+
+    def _set_seeds(self, seed: int):
+        """Set random seeds for reproducibility.
+
+        Parameters
+        ----------
+        seed : int
+            Random seed value.
+
+        Returns
+        -------
+        None
+        """
+        torch.manual_seed(seed)
+        np.random.seed(seed)
+        if torch.cuda.is_available():
+            torch.cuda.manual_seed_all(seed)
+            torch.backends.cudnn.deterministic = True
+            torch.backends.cudnn.benchmark = False
+
+    def _save_checkpoint(self, epoch: int, is_best: bool = False):
+        """Save training checkpoint to CPU.
+
+        Serializes model state, optimizer, scheduler, best fidelity, best weights,
+        and all history dictionaries to a pickle file.
+
+        Parameters
+        ----------
+        epoch : int
+            Current epoch number.
+        is_best : bool, optional
+            If True, saves as 'checkpoint_best.pkl', otherwise uses epoch number.
+
+        Returns
+        -------
+        None
+        """
+        checkpoint = {
+            "epoch": epoch,
+            "model_state": state_dict_to_cpu(self.trainer.model),
+            "optimizer_state": self.trainer.optimizer.state_dict(),
+            "scheduler_state": self.trainer.scheduler.state_dict(),
+            "best_fidelity": self.best_overall_fidelity,
+            "best_weights": self.best_weights,
+            "loss_history": self.loss_history,
+            "eval_history": self.eval_history,
+            "xtalk_history": self.xtalk_history,
+            "config": self.config,
+        }
+        if is_best:
+            path = self._checkpoint_path / "checkpoint_best.pkl"
+        else:
+            path = self._checkpoint_path / f"checkpoint_epoch_{epoch}.pkl"
+        with open(path, "wb") as f:
+            pickle.dump(checkpoint, f, protocol=pickle.HIGHEST_PROTOCOL)
+        print(f"  Checkpoint saved: {path}")
+
+    def _load_checkpoint(self, path: str) -> int:
+        """Load training checkpoint from disk.
+
+        Restores model state, optimizer, scheduler, best fidelity, best weights,
+        and all history dictionaries. Also recomputes the mixing layer matrix.
+
+        Parameters
+        ----------
+        path : str
+            Path to checkpoint pickle file.
+
+        Returns
+        -------
+        int
+            Epoch number from the checkpoint.
+        """
+        with open(path, "rb") as f:
+            checkpoint = pickle.load(f)
+
+        self.trainer.model.load_state_dict(checkpoint["model_state"])
+        self.trainer.optimizer.load_state_dict(checkpoint["optimizer_state"])
+        self.trainer.scheduler.load_state_dict(checkpoint["scheduler_state"])
+        self.best_overall_fidelity = checkpoint["best_fidelity"]
+        self.best_weights = checkpoint["best_weights"]
+        self.loss_history = checkpoint["loss_history"]
+        self.eval_history = checkpoint["eval_history"]
+        self.xtalk_history = checkpoint.get("xtalk_history", {"epoch": [], "n_ill": []})
+
+        # Restore M matrix
+        self.trainer.model.M = self.trainer.model._compute_mixing_layer()
+        self.trainer.model._M_key = None
+
+        return checkpoint["epoch"]
 
     def plot_training_results(self, save_path: str | None = None, show: bool = False) -> plt.Figure:
+        """Plot training loss, fidelity curves, learning rate, and crosstalk repairs.
+
+        Creates a 3-panel figure:
+        1. Fidelity: train/test fidelity with target fidelity line
+        2. Loss: training loss (log scale) with learning rate on secondary axis
+        3. Crosstalk repairs: bar chart of ill elements fixed per epoch
+
+        Parameters
+        ----------
+        save_path : str, optional
+            Path to save the figure. If None, does not save.
+        show : bool, optional
+            If True, displays the figure interactively.
+
+        Returns
+        -------
+        matplotlib.figure.Figure
+            The created figure object.
+
+        Raises
+        ------
+        ValueError
+            If no training history exists (run() not called).
         """
-        Plot training loss, test and train fidelity, target fidelity, and learning rate.
-
-        The figure has two panels sharing the epoch axis. The top panel shows train and
-        test fidelity against the target fidelity, sampled every ``check_interval`` epochs.
-        The bottom panel shows the per-epoch loss on a log scale, with the learning rate
-        on a secondary log-scale axis.
-
-        Args:
-            save_path: Optional file path to save the figure, e.g. ``"training.png"``.
-                The output format is inferred from the extension. If None, the figure
-                is not saved.
-            show: If True, display the figure with ``plt.show()``. Defaults to False so
-                the method can be used in non-interactive environments.
-
-        Returns:
-            The matplotlib ``Figure`` object, which can be customized further or closed.
-
-        Raises:
-            ValueError: If no training history has been recorded. Call
-                ``run_multi_start()`` before plotting.
-        """
-
         if not self.loss_history["epoch"]:
-            raise ValueError("No training history found. Run run_multi_start() first.")
+            raise ValueError("No training history found. Run run() first.")
 
-        ev, lh = self.eval_history, self.loss_history
-        fig, (ax_fid, ax_loss) = plt.subplots(2, 1, figsize=(10, 8), sharex=True)
+        ev, lh, xh = self.eval_history, self.loss_history, self.xtalk_history
+        fig, (ax_fid, ax_loss, ax_xt) = plt.subplots(3, 1, figsize=(10, 12), sharex=True)
 
         # Fidelity panel
         ax_fid.plot(ev["epoch"], ev["fid_train"], label="Train fidelity")
@@ -599,7 +1289,6 @@ class TrainingPipeline:
         # Loss panel (log scale) with learning rate on a secondary axis
         ax_loss.semilogy(lh["epoch"], lh["loss"], color="tab:orange", label="Loss")
         ax_loss.set_ylabel("Loss (log scale)")
-        ax_loss.set_xlabel("Global epoch")
         ax_loss.grid(True, alpha=0.3)
 
         ax_lr = ax_loss.twinx()
@@ -609,6 +1298,17 @@ class TrainingPipeline:
         lines, labels = ax_loss.get_legend_handles_labels()
         lines2, labels2 = ax_lr.get_legend_handles_labels()
         ax_loss.legend(lines + lines2, labels + labels2, loc="upper right")
+
+        # Crosstalk repair panel
+        if xh["epoch"]:
+            ax_xt.bar(xh["epoch"], xh["n_ill"], width=self.config.xt_check_interval * 0.8, alpha=0.7, color="tab:red")
+            ax_xt.set_ylabel("Ill elements fixed")
+            ax_xt.set_xlabel("Epoch")
+            ax_xt.grid(True, alpha=0.3)
+        else:
+            ax_xt.text(0.5, 0.5, "No crosstalk repairs", ha='center', va='center', transform=ax_xt.transAxes)
+            ax_xt.set_ylabel("Ill elements fixed")
+            ax_xt.set_xlabel("Epoch")
 
         fig.suptitle("Training Results")
         fig.tight_layout()
@@ -626,25 +1326,32 @@ def load_data(
     train_ratio: float = 0.8,
     device: str | torch.device | None = None,
 ) -> tuple[tuple[torch.Tensor, torch.Tensor], tuple[torch.Tensor, torch.Tensor]]:
-    """Load experimental data from disk.
+    """Load and preprocess experimental calibration data from disk.
+
+    Loads a pickle file containing theoretical unitaries (u_the), experimental
+    power matrices (u_exp), and current configurations. Splits into train/test
+    sets and applies preprocessing:
+    - Theoretical unitaries: make_real_border for phase consistency
+    - Experimental power: Sinkhorn normalization + sqrt for amplitude targets
+    - Computes baseline fidelity between theoretical and experimental amplitudes
 
     Parameters
     ----------
     data_filepath : str or pathlib.Path
-        Path to the file containing the experimental data.
-    train_ratio : float, default=0.8
-        Fraction of the data to use for training.
+        Path to pickle file with keys 'u_the', 'u_exp', 'currents'.
+    train_ratio : float, optional
+        Fraction of data for training (rest for test). Default is 0.8.
     device : str or torch.device, optional
-        Device on which parameters and buffers are stored. If None (default),
-        CUDA is used when available, otherwise the CPU.
+        Target device for returned tensors. Default is model default device.
 
     Returns
     -------
-    tuple[torch.Tensor, torch.Tensor]
-        A tuple containing the training and test data. Each subset is a triple of
-        PyTorch tensors containing the currents, processed ``U_raw``, and processed
-        ``U_measured``, respectively.
-        Order: (i_train, u_exp_train) and (i_test, u_exp_test)
+    tuple
+        ((i_train, u_train), (i_test, u_test)) where:
+        - i_train: training currents (B_train, P)
+        - u_train: training target amplitudes (B_train, N, N)
+        - i_test: test currents (B_test, P)
+        - u_test: test target amplitudes (B_test, N, N)
     """
     print(f"Loading external experimental data from {data_filepath}...")
     with open(data_filepath, "rb") as f:
@@ -681,46 +1388,56 @@ if __name__ == "__main__":
 
     # Paths
     root_dir = pathlib.Path(__file__).resolve().parents[2]
-    # data_dir = root_dir / "data" / "clements_6modes_chromium_vienna"
     data_dir = root_dir / "data" / "synthetic_datasets"
     cal_dir = root_dir / "data" / "synthetic_calibrations"
+    cal_dir.mkdir(parents=True, exist_ok=True)
 
-    n_modes = 12
-    arch = "bell"
-    datapath = data_dir / f"{arch}_{n_modes}modes_random_data.pkl"
-    # datapath = data_dir / "20261117_PIC6810.pkl"
+    # Test on 6 and 8 modes
+    for n_modes in [6, 8]:
+        for arch in ["bell", "clements"]:
+            print(f"\n{'='*60}")
+            print(f" Testing {arch.upper()} N={n_modes} ".center(60, '='))
+            print(f"{'='*60}\n")
 
-    # Setup
-    mesh_cls = Bell if arch == "bell" else Clements
-    processor = mesh_cls(
-        n_modes=n_modes,
-        non_linear=True,
-        unbalanced_beam_splitters=True,
-        device=device,
-        dtype=torch.float64,
-    )
-    cfg = TrainingConfig()
+            datapath = data_dir / f"{arch}_{n_modes}modes_random_data.pkl"
+            if not datapath.exists():
+                print(f"Data not found: {datapath}, skipping.")
+                continue
 
-    # Data Loading
-    train_bundle, test_bundle = load_data(
-        data_filepath=datapath,
-        train_ratio=cfg.train_ratio,
-        device=device,
-    )
+            mesh_cls = Bell if arch == "bell" else Clements
+            processor = mesh_cls(
+                n_modes=n_modes,
+                non_linear=True,
+                unbalanced_beam_splitters=True,
+                device=device,
+                dtype=torch.float64,
+            )
+            cfg = TrainingConfig(
+                max_epochs=2000,  # quick test
+                target_fidelity=0.995,
+                check_interval=100,
+                xt_check_interval=500,
+                seed=42,
+            )
 
-    # Training
-    trainer = Trainer(processor, cfg)
-    pipeline = TrainingPipeline(trainer, cfg)
-    try:
-        pipeline.run_multi_start(train_bundle, test_bundle)
-    except KeyboardInterrupt:
-        print("Ctrl-C program interrupted.\n")
+            train_bundle, test_bundle = load_data(
+                data_filepath=datapath,
+                train_ratio=cfg.train_ratio,
+                device=device,
+            )
 
-    # Export best model weights into data/synthetic_calibrations/
-    val = f"{pipeline.best_overall_fidelity:.4f}".replace(".", "_")
-    prefix = datapath.stem.replace("_random_data", "")  # e.g. "bell_6modes"
-    cal_out_path = cal_dir / f"{prefix}_calibrated_F{val}.pkl"
-    processor.export_calibration(cal_out_path, state_dict=pipeline.best_weights)
+            trainer = Trainer(processor, cfg)
+            pipeline = TrainingPipeline(trainer, cfg)
+            try:
+                success, epochs, best_fid = pipeline.run(train_bundle, test_bundle, data_filepath=str(datapath))
+            except KeyboardInterrupt:
+                print("Ctrl-C program interrupted.\n")
 
-    # Plot training results
-    pipeline.plot_training_results(save_path="train_results.png")
+            # Export best model weights
+            val = f"{pipeline.best_overall_fidelity:.4f}".replace(".", "_")
+            prefix = datapath.stem.replace("_random_data", "")
+            cal_out_path = cal_dir / f"{prefix}_calibrated_F{val}.pkl"
+            processor.export_calibration(cal_out_path, state_dict=pipeline.best_weights)
+
+            # Plot training results
+            pipeline.plot_training_results(save_path=f"train_results_{arch}_{n_modes}.png")
