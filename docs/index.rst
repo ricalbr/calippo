@@ -3,8 +3,8 @@
    You can adapt this file completely to your liking, but it should at least
    contain the root `toctree` directive.
 
-calippo: **CALI**bration of **P**hotonics **P**r**O**cessors
-=============================================================
+calippo
+=======
 
 **calippo** is a Python library for digital twin modeling, calibration, and control of
 universal photonic processors based on rectangular Mach–Zehnder interferometer (MZI)
