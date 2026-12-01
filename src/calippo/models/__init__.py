@@ -11,7 +11,7 @@ Both support:
 - Analytical unitary decomposition (Clements algorithm)
 - Non-linear thermal phase shifters
 - Unbalanced beam splitters
-- CUDA-compatible training with mixed precision
+- CUDA-compatible training
 """
 
 from calippo.models.base import Mesh
