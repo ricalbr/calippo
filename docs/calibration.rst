@@ -447,8 +447,8 @@ The LR finder performs a classic learning rate range test optimized for CPU/floa
 1. Saves model/optimizer state
 2. Ramps LR exponentially from ``init_lr`` (1e-7) to ``max_lr`` (0.1) over ``steps`` (50)
 3. Records loss at each step
-3. Finds steepest descent point *before* loss divergence (noise onset)
-4. Restores original state and returns optimal LR (floored at 1e-3)
+4. Finds steepest descent point *before* loss divergence (noise onset)
+5. Restores original state and returns optimal LR (floored at 1e-3)
 
 .. code-block:: python
 
@@ -607,6 +607,7 @@ Checkpoints save full training state to CPU tensors:
    }
 
 Resuming:
+
 .. code-block:: python
 
    success, epochs, best_fid = pipeline.run(

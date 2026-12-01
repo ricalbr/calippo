@@ -97,6 +97,7 @@ Measures the raw N×N optical power transmission matrix:
    # Element [j, i] = power from input i to output j
 
 **Procedure:**
+
 1. For each input channel i:
    a. Switch to input i
    b. Wait ``switch_transient``
@@ -113,14 +114,14 @@ Measures and reconstructs the unitary amplitude matrix:
 .. code-block:: python
 
    unitary = upp.measure_unitary_matrix()
-   # Returns: np.ndarray (N, N) of |U_ij| amplitudes
+   # Returns: np.ndarray (N, N) of :math:`|U_ij|` amplitudes
 
 **Procedure:**
 1. Measure power matrix
 2. Apply Sinkhorn normalization to make doubly-stochastic
 3. Return square root (amplitudes)
 
-**Note:** Phase information is not recovered — only amplitudes |U_ij|.
+**Note:** Phase information is not recovered — only amplitudes :math:`|U_ij|`.
 
 Electrical Characterization
 ---------------------------
