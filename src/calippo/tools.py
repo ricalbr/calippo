@@ -53,8 +53,9 @@ def sinkhorn(
 
     Parameters
     ----------
-    U : torch.Tensor, shape (N, N) or (B, N, N)
-        Input tensor or batch of tensors with strictly positive entries.
+    U : torch.Tensor, shape (B, N, N)
+        Input batch of tensors with strictly positive entries.
+        For a single sample, use shape (1, N, N).
     tol : float, optional
         Convergence tolerance. Default is 1e-6.
     max_iter : int, optional
@@ -63,11 +64,11 @@ def sinkhorn(
     Returns
     -------
     U_norm : torch.Tensor
-        Normalized tensor (or batch), approximately doubly stochastic.
+        Normalized batch, approximately doubly stochastic. Shape (B, N, N).
     D_in : torch.Tensor
-        Right diagonal scaling factors.
+        Right diagonal scaling factors. Shape (B, N).
     D_out : torch.Tensor
-        Left diagonal scaling factors.
+        Left diagonal scaling factors. Shape (B, N).
     """
     W = U.to(U.dtype, copy=True)
     B, N, _ = W.shape
@@ -173,7 +174,7 @@ def fidelity(U_target: torch.Tensor, U_exp: torch.Tensor) -> torch.Tensor:
 
 def make_real_border(U: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
     """
-    Make a unitary tensor or batch of tensors "real-bordered".
+    Make a batch of unitary tensors "real-bordered".
 
     Calculates the diagonal unitaries D_left and D_right such that
     R = D_left @ U @ D_right has entirely real elements on its first row
@@ -182,19 +183,19 @@ def make_real_border(U: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor, torch
 
     Parameters
     ----------
-    U : torch.Tensor, shape (N, N) or (B, N, N)
-        The input unitary tensor (or batch) to be modified.
+    U : torch.Tensor, shape (B, N, N)
+        The input batch of unitary tensors to be modified.
+        For a single sample, use shape (1, N, N).
 
     Returns
     -------
     R : torch.Tensor
-        The real-bordered unitary tensor (or batch).
+        The real-bordered unitary batch. Shape (B, N, N).
     D_left : torch.Tensor
-        The left diagonal unitary correction tensor (or batch).
+        The left diagonal unitary correction batch. Shape (B, N, N).
     D_right : torch.Tensor
-        The right diagonal unitary correction tensor (or batch).
+        The right diagonal unitary correction batch. Shape (B, N, N).
     """
-
     # Right phases from the first row: multiplies columns.
     ph_right = U[:, 0, :] / U[:, 0, :].abs().clamp_min(torch.finfo(U.real.dtype).tiny)
     U1 = U * ph_right.conj().unsqueeze(1)
@@ -229,16 +230,16 @@ def get_haar_unitary(
     device : torch.device, optional
         The device to initialize the tensors on.
     dtype : torch.dtype, optional
-        The data type (real) used for the unitary. Deafult is torch.float64.
+        The data type (real) used for the unitary. Default is torch.float64.
     seed : int, optional
         The seed for the generation of random Haar matrices.
-        Default seed is None, no seed is applied, the unitaries changes at each function call.
+        Default seed is None, no seed is applied, the unitaries change at each function call.
 
     Returns
     -------
     torch.Tensor
-        A complex NxN Haar-random unitary tensor (shape (N, N) if batch_size=1,
-        or shape (B, N, N) if batch_size > 1).
+        A complex NxN Haar-random unitary tensor. Shape is always (B, N, N).
+        For batch_size=1, returns shape (1, N, N).
     """
     device = get_device(device)
 
@@ -256,7 +257,9 @@ def get_haar_unitary(
 
     # Fix the column phases using diag(R) so the distribution is Haar.
     d = torch.diagonal(R, dim1=-2, dim2=-1)
-    return Q * (d / d.abs()).unsqueeze(-2)
+    U = Q * (d / d.abs()).unsqueeze(-2)
+
+    return U
 
 
 if __name__ == "__main__":
