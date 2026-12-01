@@ -132,9 +132,11 @@ config = TrainingConfig(
     max_epochs=20000,
     target_fidelity=0.999,
     check_interval=250,
-    xt_check_interval=1000,
+    xt_check_interval=2000,
     optimizer='adam',
-    loss='hybrid',
+    loss='phase_aware',
+    fidelity_weight=0.5,
+    phase_weight=0.3,
 )
 
 # Load synthetic dataset (or your experimental data)

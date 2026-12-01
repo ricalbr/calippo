@@ -227,6 +227,9 @@ Architecture Comparison
    * - Feature
      - Clements
      - Bell
+   * - **Architecture**
+     - **Clements** (rectangular MZI mesh)
+     - **Bell** (rectangular MZI mesh with phase remapping)
    * - Reference
      - Optica 3.12 (2016)
      - APL Photonics 6.7 (2021)

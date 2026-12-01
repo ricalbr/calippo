@@ -221,11 +221,13 @@ The calibration pipeline in :mod:`calippo.calibration` provides a complete train
        max_epochs=50000,
        target_fidelity=0.9999,
        check_interval=250,
-       xt_check_interval=1000,
+       xt_check_interval=2000,
        optimizer='adam',
-       loss='hybrid',
-       nl_unfreeze_fid=0.99,
-       sigma_unfreeze_fid=0.98,
+       loss='phase_aware',
+       fidelity_weight=0.5,
+       phase_weight=0.3,
+       nl_unfreeze_fid=0.95,
+       sigma_unfreeze_fid=0.90,
        checkpoint_interval=1000,
        checkpoint_dir='checkpoints/',
    )
@@ -251,13 +253,15 @@ The calibration pipeline in :mod:`calippo.calibration` provides a complete train
 Key Training Features
 ^^^^^^^^^^^^^^^^^^^^^
 
-* **Physics-informed initialization**: Uses analytical decomposition on theoretical unitaries
-* **LR Finder**: Automatic learning rate selection via range test
-* **Curriculum learning**: Freezes non-linear factors and sigma until fidelity thresholds
-* **Crosstalk repair**: Detects and resets anomalous cross-talk coefficients with hysteresis
+* **Physics-informed initialization**: Batch-aware analytical decomposition on theoretical unitaries (>80% initial fidelity)
+* **LR Finder**: Automatic learning rate selection via range test (optimized for CPU/float64)
+* **Curriculum learning**: Freezes non-linear factors and sigma until fidelity thresholds (nl=0.95, sigma=0.90)
+* **Crosstalk repair**: Mesh-aware detection with soft correction and hysteresis (eliminates loss spikes)
 * **Escape logic**: Restarts from best weights with LR reset on stagnation
 * **Checkpointing**: Full state (model, optimizer, scheduler, history) saved periodically
 * **Reproducibility**: Seeded initialization with deterministic CUDA ops
+* **Differential learning rates**: Per-parameter-group LRs (static_phases=1x, xtalk=0.5x, nl_factor=0.1x, sigma=0.1x)
+* **Cosine annealing with warm restarts**: Adaptive LR scheduling (T_0=1000, T_mult=2)
 
 Hardware Control
 ----------------

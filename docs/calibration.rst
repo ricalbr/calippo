@@ -77,7 +77,7 @@ All training hyperparameters are centralized in the :class:`TrainingConfig` data
      - 0.01
      - Relative loss improvement threshold
    * - ``xt_check_interval``
-     - 1000
+     - 2000
      - Crosstalk check frequency (0=disabled)
    * - **Optimization**
      -
@@ -85,35 +85,59 @@ All training hyperparameters are centralized in the :class:`TrainingConfig` data
    * - ``initial_lr``
      - 1e-3
      - Initial LR (overridden by LR finder)
-   * - ``lr_scheduler_patience``
-     - 200
-     - ReduceLROnPlateau patience
-   * - ``lr_scheduler_factor``
-     - 0.5
-     - LR reduction factor
    * - ``optimizer``
      - 'adam'
      - 'adam', 'adam+lbgs', 'cosine', 'onecycle'
    * - ``max_lr``
      - 1.0
-     - Upper bound for LR finder
+     - Upper bound for LR finder search
+   * - ``lr_scheduler_patience``
+     - 200
+     - ReduceLROnPlateau patience (adam optimizer)
+   * - ``lr_scheduler_factor``
+     - 0.5
+     - ReduceLROnPlateau factor (adam optimizer)
+   * - **Differential Learning Rates**
+     -
+     -
+   * - ``lr_mult_xtalk``
+     - 0.5
+     - LR multiplier for xtalk (relative to static_phases)
+   * - ``lr_mult_nl``
+     - 0.1
+     - LR multiplier for nl_factor (relative to static_phases)
+   * - ``lr_mult_sigma``
+     - 0.1
+     - LR multiplier for sigma (relative to static_phases)
+   * - **Cosine Annealing Scheduler**
+     -
+     -
+   * - ``cosine_t0``
+     - 1000
+     - CosineAnnealingWarmRestarts T_0 parameter
+   * - ``cosine_eta_min``
+     - 1e-6
+     - CosineAnnealingWarmRestarts eta_min parameter
    * - **Loss Function**
      -
      -
    * - ``loss``
-     - 'hybrid'
-     - 'mse', 'fidelity', 'hybrid'
+     - 'phase_aware'
+     - 'mse', 'fidelity', 'hybrid', 'phase_aware'
    * - ``fidelity_weight``
      - 0.5
-     - Weight for fidelity term in hybrid loss
+     - Weight for fidelity term in hybrid/phase_aware loss
+   * - ``phase_weight``
+     - 0.3
+     - Weight for phase loss term in phase_aware loss
    * - **Curriculum Learning**
      -
      -
    * - ``nl_unfreeze_fid``
-     - 0.99
+     - 0.95
      - Fidelity threshold to unfreeze nl_factor
    * - ``sigma_unfreeze_fid``
-     - 0.98
+     - 0.90
      - Fidelity threshold to unfreeze sigma
    * - **Checkpointing**
      -
@@ -380,42 +404,51 @@ primary metric is test-set fidelity and the data is high-quality.
    * - Hybrid
      - ``'hybrid'``
      - Weighted combination: ``fidelity_weight * fidelity + (1 - fidelity_weight) * mse``
+   * - Phase-Aware
+     - ``'phase_aware'``
+     - Hybrid + phase cosine loss: ``mse + fidelity_weight*(1-fid) + phase_weight*(1-cos(Δφ))``
 
 Physics-Informed Initialization
 -------------------------------
 
 Instead of random initialization, the pipeline uses analytical decomposition on a
-reference unitary to set initial ``static_phases``:
+reference unitary with **batch-aware correction** for the mean current distribution:
 
 .. code-block:: python
 
    def _physics_informed_init(self, i_train, u_train, data_filepath):
-       # Load theoretical unitary from data file
+       # Load theoretical unitary from data file (or use first training sample)
        u_ref = data['u_the'][0:1]  # First sample as batch (1, N, N)
        u_ref, _, _ = make_real_border(u_ref)
 
        # Decompose to get target phases
        phases_target = model.phases_from_U(u_ref)
 
-       # With ideal diagonal crosstalk, phases ≈ static_phases
-       ideal_xtalk = torch.eye(P) * (2π / current_2pi²)
-       model.static_phases.copy_(phases_target)
+       # Batch-aware correction: phases = static_phases + I² @ xtalk_diag
+       # We want static_phases ≈ phases_target - mean(I²) @ xtalk_diag
+       I2_mean = (i_train**2).mean(dim=0)  # (P,)
+       xtalk_diag = 2π / current_2pi² * xtalk_mask.diagonal()
+       phase_correction = I2_mean * xtalk_diag
+
+       ideal_xtalk = torch.eye(P) * (2π / current_2pi²) * xtalk_mask
+       model.static_phases.copy_(phases_target - phase_correction)
        model.xtalk.copy_(ideal_xtalk)
 
-This provides a physically meaningful starting point close to the solution basin.
+This provides a physically meaningful starting point close to the solution basin,
+achieving >80% initial fidelity on training data.
 
 LR Finder
 ---------
 
 .. autofunction:: calippo.calibration.lr_finder
 
-The LR finder performs a classic learning rate range test:
+The LR finder performs a classic learning rate range test optimized for CPU/float64:
 
 1. Saves model/optimizer state
-2. Ramps LR exponentially from ``init_lr`` (1e-7) to ``max_lr`` (1.0) over ``steps`` (100)
+2. Ramps LR exponentially from ``init_lr`` (1e-7) to ``max_lr`` (0.1) over ``steps`` (50)
 3. Records loss at each step
-4. Finds steepest descent point *before* loss divergence (noise onset)
-5. Restores original state and returns optimal LR
+3. Finds steepest descent point *before* loss divergence (noise onset)
+4. Restores original state and returns optimal LR (floored at 1e-3)
 
 .. code-block:: python
 
@@ -426,8 +459,8 @@ The LR finder performs a classic learning rate range test:
        i_train=currents_train,
        u_target_train=u_exp_train,
        init_lr=1e-7,
-       max_lr=1.0,
-       steps=100,
+       max_lr=0.1,
+       steps=50,
        plot_result=False,
    )
 
@@ -444,12 +477,13 @@ Parameters are progressively unfrozen as fidelity improves:
      - Threshold
      - Behavior
    * - ``nl_factor``
-     - ``nl_unfreeze_fid`` (0.99)
+     - ``nl_unfreeze_fid`` (0.95)
      - Frozen at 0 until fidelity > threshold, then unfrozen
    * - ``sigma``
-     - ``sigma_unfreeze_fid`` (0.98)
+     - ``sigma_unfreeze_fid`` (0.90)
      - Frozen at π/4 until fidelity > threshold, then unfrozen
 
+Lower thresholds allow non-linear parameters to be learned earlier in training.
 This prevents early optimization from corrupting sensitive non-linear parameters.
 
 Crosstalk Manager
@@ -461,7 +495,7 @@ Crosstalk Manager
    :show-inheritance:
 
 The :class:`CrosstalkManager` detects and corrects anomalous cross-talk coefficients
-using per-row statistics with hysteresis:
+using **mesh-aware per-column statistics** with hysteresis and **soft correction**:
 
 **Detection Thresholds:**
 
@@ -474,32 +508,37 @@ using per-row statistics with hysteresis:
      - Description
    * - ``DIAG_TOLERANCE``
      - 2.00
-     - Max diagonal deviation from row median (200%)
+     - Max diagonal deviation from column median (200%)
    * - ``OFFDIAG_LIMIT``
      - 2.00
-     - Max off-diagonal as fraction of row median (200%)
+     - Max off-diagonal as fraction of column median (200%)
    * - ``OFFDIAG_RESET``
      - 0.10
-     - Value to reset offending off-diagonals to
+     - Target value for offending off-diagonals (10% of median)
    * - ``MIN_VIOLATIONS``
      - 3
-     - Consecutive violations before reset (hysteresis)
+     - Consecutive violations before correction (hysteresis)
    * - ``ABS_DIAG_MIN``
      - 1e-4
      - Absolute minimum for diagonal entries
    * - ``ABS_OFFDIAG_MAX``
      - 1.0
      - Absolute maximum for off-diagonal entries
+   * - ``BLEND_FACTOR``
+     - 0.3
+     - Soft correction blending factor per step (30% toward target)
 
 **Repair Process:**
 
-1. Analyze per-row median of diagonal entries
-2. Flag diagonals deviating >200% from median or <1e-4
-3. Flag off-diagonals >200% of row median or >1.0 absolute
+1. Analyze per-column median of diagonal entries (mesh-aware: Bell is column-wise)
+2. Flag diagonals deviating >200% from column median or <1e-4
+3. Flag off-diagonals >200% of column median or >1.0 absolute
 4. Track violations across epochs (hysteresis)
-5. Reset confirmed anomalies: off-diagonals → 10% of median, diagonals → median
-6. Re-randomize corresponding static phases
-7. Optionally restart optimizer with LR finder's optimal LR
+5. **Soft correct** confirmed anomalies: blend toward target (off-diagonals → 10% of median, diagonals → median)
+6. Re-randomize corresponding static phases only on first correction (hard reset)
+7. Optionally restart optimizer with LR finder's optimal LR (only on escape)
+
+This eliminates the loss spikes caused by hard resets in the previous implementation.
 
 Trainer
 -------
@@ -511,11 +550,17 @@ Trainer
 
 The :class:`Trainer` handles single-epoch training with:
 
+* **Differential learning rates** per parameter group:
+  - static_phases: 1.0x base LR
+  - xtalk: 0.5x base LR
+  - nl_factor: 0.1x base LR
+  - sigma: 0.1x base LR
 * Fused Adam optimizer (CUDA)
-* ReduceLROnPlateau scheduler
+* **CosineAnnealingWarmRestarts** scheduler (T_0=1000, T_mult=2, eta_min=1e-6)
 * Optional AMP (float32 forward, float64 accumulation)
-* Gradient clipping
-* Physical constraint enforcement after each step
+* Gradient clipping (default 1.0)
+* **Phase-aware loss** option combining MSE, fidelity, and phase cosine loss
+* Soft constraints via parameterization (no post-step constraint enforcement)
 
 Data Loading
 ------------

@@ -3,11 +3,11 @@
    You can adapt this file completely to your liking, but it should at least
    contain the root `toctree` directive.
 
-calippo: Bell Photonic Processor Calibration
-============================================
+calippo: **CALI**bration of **P**hotonics **P**r**O**cessors
+=============================================================
 
 **calippo** is a Python library for digital twin modeling, calibration, and control of
-Universal Photonic Processors (UPP) based on rectangular Mach-Zehnder Interferometer (MZI)
+universal photonic processors based on rectangular Mach–Zehnder interferometer (MZI)
 meshes. It provides differentiable, batched implementations of the **Clements** and **Bell**
 architectures with full support for thermal cross-talk, non-linear phase shifters, and
 unbalanced beam splitters.
