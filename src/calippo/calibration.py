@@ -148,7 +148,7 @@ class TrainingConfig:
     escape_patience: int = 500
     max_escape_attempts: int = 10
     min_loss_rel_delta: float = 0.01
-    xt_check_interval: int = 1000  # epochs; 0 = off
+    xt_check_interval: int = 2000  # epochs; 0 = off
 
     # Optimization
     initial_lr: float = 1e-3  # will be overridden by lr_finder
@@ -162,8 +162,8 @@ class TrainingConfig:
     fidelity_weight: float = 0.5
 
     # Curriculum
-    nl_unfreeze_fid: float = 0.99
-    sigma_unfreeze_fid: float = 0.98
+    nl_unfreeze_fid: float = 0.95
+    sigma_unfreeze_fid: float = 0.90
 
     # Checkpointing
     checkpoint_interval: int = 1000
@@ -378,8 +378,8 @@ def lr_finder(
     i_train: torch.Tensor,
     u_target_train: torch.Tensor,
     init_lr: float = 1e-7,
-    max_lr: float = 1.0,
-    steps: int = 100,
+    max_lr: float = 0.1,
+    steps: int = 50,
     plot_result: bool = True,
 ) -> float:
     """Classic learning rate range test for optimal LR selection.
@@ -443,7 +443,6 @@ def lr_finder(
 
         loss.backward()
         optimizer.step()
-        apply_constraints(model)
 
         lrs.append(param_group['lr'])
         losses.append(loss_val)
@@ -533,16 +532,16 @@ def reinitialize_model_parameters(model, current_2pi: float) -> None:
 class CrosstalkManager:
     """Stable, mesh-aware crosstalk anomaly detection and correction.
 
-    Detects and corrects anomalous crosstalk coefficients using per-row
-    statistics with hysteresis to prevent false positives from transient
-    optimization artifacts.
+    Detects and corrects anomalous crosstalk coefficients using per-column
+    statistics (Bell: column-wise cross-talk) with hysteresis to prevent
+    false positives from transient optimization artifacts.
 
     Attributes
     ----------
     DIAG_TOLERANCE : float
-        Maximum deviation of a diagonal entry from the row median (200%).
+        Maximum deviation of a diagonal entry from the column median (200%).
     OFFDIAG_LIMIT : float
-        Maximum off-diagonal entry as fraction of row median (200%).
+        Maximum off-diagonal entry as fraction of column median (200%).
     OFFDIAG_RESET : float
         Value to reset offending off-diagonals to (10% of median).
     MIN_VIOLATIONS : int
@@ -557,26 +556,69 @@ class CrosstalkManager:
     Methods
     -------
     analyze_anomalies
-        Per-row analysis for mesh-aware thresholds.
+        Per-column analysis for mesh-aware thresholds.
     reset_anomalies
         Reset confirmed anomalies with hysteresis tracking.
     """
 
-    DIAG_TOLERANCE = 2.00  # max deviation of a diagonal entry from the row median (200%)
-    OFFDIAG_LIMIT = 2.00  # max off-diagonal entry, as a fraction of the row median (200%)
-    OFFDIAG_RESET = 0.10  # value an offending off-diagonal is reset to
+    DIAG_TOLERANCE = 2.00  # max deviation of a diagonal entry from the column median (200%)
+    OFFDIAG_LIMIT = 2.00  # max off-diagonal entry, as a fraction of the column median (200%)
+    OFFDIAG_RESET = 0.10  # value an offending off-diagonal is reset to (target for blending)
     MIN_VIOLATIONS = 3  # hysteresis: require N consecutive violations before reset
     ABS_DIAG_MIN = 1e-4  # absolute minimum for diagonal (avoid flagging near-zero)
     ABS_OFFDIAG_MAX = 1.0  # absolute maximum for off-diagonal (flag only truly large)
+    BLEND_FACTOR = 0.3  # soft blending factor per correction step (0.3 = 30% toward target)
 
     def __init__(self):
         self.violation_counts = None
 
-    def analyze_anomalies(self, model):
-        """Per-row analysis for mesh-aware thresholds.
+    def _get_column_assignment(self, model) -> torch.Tensor:
+        """
+        Get column (layer) assignment for each phase shifter.
+        For Bell: uses the same logic as bell_xtalk_sign to determine which
+        column (0 to n_modes-1) each phase shifter belongs to.
+        Returns tensor of shape (P,) with column index for each shifter.
+        """
+        N = model.n_modes
+        P = model.n_phases
+        device = model.xtalk_sign.device
 
-        Computes per-row median of diagonal crosstalk entries and flags
+        # Replicate the layer assignment from bell_xtalk_sign
+        # layer = torch.arange(N).repeat_interleave(N - 1)  # shape (P,)
+        layer = torch.arange(N, device=device).repeat_interleave(N - 1)
+        # This gives exactly P elements, each assigned to a column 0..N-1
+
+        # Note: edge columns (0 and N-1) have some shifters not used
+        # but they still belong to those columns conceptually
+        return layer
+
+    def _compute_column_medians(self, model, diag: torch.Tensor, col_assignment: torch.Tensor) -> torch.Tensor:
+        """Compute median diagonal value per column group."""
+        P = model.n_phases
+        n_cols = col_assignment.max().item() + 1
+        col_medians = torch.full((n_cols,), 1e-8, device=diag.device, dtype=diag.dtype)
+
+        for c in range(n_cols):
+            col_mask = (col_assignment == c)
+            col_diag = diag[col_mask]
+            # Only consider entries where xtalk_mask is True
+            used_diag = model.xtalk_mask.diagonal().bool()[col_mask]
+            if used_diag.any():
+                col_medians[c] = col_diag[used_diag].median().clamp_min(1e-8)
+            elif col_diag.numel() > 0:
+                col_medians[c] = col_diag.median().clamp_min(1e-8)
+
+        # Map back to per-row: each row gets its column's median
+        row_medians = col_medians[col_assignment]
+        return row_medians, col_medians
+
+    def analyze_anomalies(self, model):
+        """Per-column analysis for mesh-aware thresholds.
+
+        Computes per-column median of diagonal crosstalk entries and flags
         anomalies based on relative deviation from median or absolute thresholds.
+        For Bell architecture, cross-talk is column-wise, so column statistics
+        are more physically meaningful than row statistics.
 
         Parameters
         ----------
@@ -589,28 +631,29 @@ class CrosstalkManager:
             (bad_diag_mask, bad_offdiag_mask, row_medians) where:
             - bad_diag_mask: Boolean mask for anomalous diagonal entries
             - bad_offdiag_mask: Boolean mask for anomalous off-diagonal entries
-            - row_medians: Per-row median of diagonal entries
+            - row_medians: Per-row median (mapped from column median)
         """
         with torch.no_grad():
             used = model.xtalk_mask.bool()
             P = model.n_phases
 
-            # Per-row median of diagonal (only where mask is True)
+            # Per-column median of diagonal (mesh-aware)
             diag = model.xtalk.diagonal().abs()
-            row_medians = torch.full((P,), 1e-8, device=diag.device, dtype=diag.dtype)
-            for i in range(P):
-                row_mask = used[i]
-                if row_mask.any():
-                    row_medians[i] = diag[row_mask].median().clamp_min(1e-8)
 
-            # Bad diagonals: deviation from row median OR absolute threshold
+            # Get column assignment for each phase shifter
+            col_assignment = self._get_column_assignment(model)
+            row_medians, col_medians = self._compute_column_medians(model, diag, col_assignment)
+
+            # Bad diagonals: deviation from column median OR absolute threshold
             diag_used = used.diagonal()
             bad_diag_rel = (diag - row_medians).abs() > self.DIAG_TOLERANCE * row_medians
             bad_diag_abs = diag_used & (diag < self.ABS_DIAG_MIN)
             bad_diag = diag_used & (bad_diag_rel | bad_diag_abs)
 
-            # Bad off-diagonals: compare to row median OR absolute threshold
+            # Bad off-diagonals: compare to column median OR absolute threshold
+            # Off-diagonal cross-talk only exists within same column for Bell
             offdiag_used = used & ~torch.eye(P, dtype=torch.bool, device=used.device)
+            # Use column median of the victim (row) shifter
             bad_off_rel = model.xtalk.abs() > self.OFFDIAG_LIMIT * row_medians.unsqueeze(1)
             bad_off_abs = offdiag_used & (model.xtalk.abs() > self.ABS_OFFDIAG_MAX)
             bad_off = offdiag_used & (bad_off_rel | bad_off_abs)
@@ -618,12 +661,12 @@ class CrosstalkManager:
             return bad_diag, bad_off, row_medians
 
     def reset_anomalies(self, model, bad_diag_mask, bad_offdiag_mask, row_medians):
-        """Reset confirmed anomalies with hysteresis tracking.
+        """Soft-correct confirmed anomalies with hysteresis tracking.
 
-        Applies corrections to confirmed anomalous crosstalk entries:
-        - Off-diagonals: reset to 10% of row median with correct sign
-        - Diagonals: reset to row median with correct sign
-        - Corresponding static phases: re-randomized in [0, 2π)
+        Applies gradual corrections to confirmed anomalous crosstalk entries:
+        - Off-diagonals: blend toward 10% of column median with correct sign
+        - Diagonals: blend toward column median with correct sign
+        - Corresponding static phases: re-randomized in [0, 2π) only on hard reset
 
         Parameters
         ----------
@@ -634,12 +677,12 @@ class CrosstalkManager:
         bad_offdiag_mask : torch.Tensor
             Boolean mask for anomalous off-diagonal entries.
         row_medians : torch.Tensor
-            Per-row median of diagonal crosstalk entries.
+            Per-row median (mapped from column median) of diagonal crosstalk entries.
 
         Returns
         -------
         int
-            Number of confirmed anomalous elements that were reset.
+            Number of confirmed anomalous elements that were corrected.
         """
         with torch.no_grad():
             P = model.n_phases
@@ -650,30 +693,48 @@ class CrosstalkManager:
                 self.violation_counts = torch.zeros((P, P), device=model.xtalk.device, dtype=torch.long)
 
             # Track violations for hysteresis
-            total_bad = bad_diag_mask | bad_offdiag_mask
+            # Convert 1D diagonal mask to 2D for proper combination with off-diagonal mask
+            bad_diag_2d = torch.diag_embed(bad_diag_mask)
+            total_bad = bad_diag_2d | bad_offdiag_mask
             self.violation_counts[total_bad] += 1
             self.violation_counts[~total_bad] = 0
 
-            # Only reset where violations exceed threshold
+            # Only correct where violations exceed threshold
             confirmed_bad = total_bad & (self.violation_counts >= self.MIN_VIOLATIONS)
 
             if confirmed_bad.any():
                 confirmed_off = confirmed_bad & ~torch.eye(P, dtype=torch.bool, device=confirmed_bad.device)
                 confirmed_diag = confirmed_bad.diagonal()
 
-                # Get row indices for off-diagonal elements to index row_medians correctly
-                off_rows, off_cols = confirmed_off.nonzero(as_tuple=True)
-                model.xtalk[confirmed_off] = sign[confirmed_off] * self.OFFDIAG_RESET * row_medians[off_rows]
-                model.xtalk.diagonal()[confirmed_diag] = sign.diagonal()[confirmed_diag] * row_medians[confirmed_diag]
+                # Soft blending: move toward target instead of hard reset
+                beta = self.BLEND_FACTOR
 
-                sp_mask = confirmed_diag & model.static_phases_mask.bool()
-                n = sp_mask.sum().item()
-                if n > 0:
-                    model.static_phases[sp_mask] = (
-                        torch.rand(n, device=model.static_phases.device, dtype=model.static_phases.dtype) * 2 * torch.pi
-                    )
+                # Off-diagonals: blend toward OFFDIAG_RESET * column_median
+                if confirmed_off.any():
+                    off_rows, off_cols = confirmed_off.nonzero(as_tuple=True)
+                    target_off = sign[confirmed_off] * self.OFFDIAG_RESET * row_medians[off_rows]
+                    current_off = model.xtalk[confirmed_off]
+                    model.xtalk[confirmed_off] = (1 - beta) * current_off + beta * target_off
 
-                # Reset violation counts for fixed elements
+                # Diagonals: blend toward column_median
+                if confirmed_diag.any():
+                    diag_indices = confirmed_diag.nonzero(as_tuple=True)[0]
+                    target_diag = sign.diagonal()[confirmed_diag] * row_medians[confirmed_diag]
+                    current_diag = model.xtalk.diagonal()[confirmed_diag]
+                    model.xtalk.diagonal()[confirmed_diag] = (1 - beta) * current_diag + beta * target_diag
+
+                # Static phases: only re-randomize on first confirmed violation (hard reset)
+                # Check if this is the first time we're correcting these elements
+                first_correction = confirmed_bad & (self.violation_counts == self.MIN_VIOLATIONS)
+                if first_correction.any():
+                    sp_mask = first_correction.diagonal() & model.static_phases_mask.bool()
+                    n = sp_mask.sum().item()
+                    if n > 0:
+                        model.static_phases[sp_mask] = (
+                            torch.rand(n, device=model.static_phases.device, dtype=model.static_phases.dtype) * 2 * torch.pi
+                        )
+
+                # Reset violation counts for corrected elements
                 self.violation_counts[confirmed_bad] = 0
 
             return int(confirmed_bad.sum().item())
@@ -721,27 +782,37 @@ class Trainer:
         self.init_optimizer(lr=config.initial_lr)
 
     def init_optimizer(self, lr: float):
-        """Initialize or reinitialize optimizer and scheduler.
+        """Initialize or reinitialize optimizer and scheduler with differential LRs.
 
         Parameters
         ----------
         lr : float
-            Learning rate for Adam optimizer.
+            Base learning rate for static_phases.
 
         Returns
         -------
         None
         """
-        params = list(self.model.parameters())
+        model = self.model
+        # Differential learning rates per parameter group
+        param_groups = [
+            {"params": model.static_phases, "lr": lr, "name": "static_phases"},
+            {"params": model.xtalk, "lr": lr * 0.5, "name": "xtalk"},
+        ]
+        if model.non_linear:
+            param_groups.append({"params": model.nl_factor, "lr": lr * 0.1, "name": "nl_factor"})
+        if model.unbalanced_beam_splitters:
+            param_groups.append({"params": model.sigma, "lr": lr * 0.1, "name": "sigma"})
+
         try:
-            # Fused Adam: one kernel for all parameters instead of several per parameter (CUDA only).
             fused = {"fused": True} if self.model.device.type == "cuda" else {}
-            self.optimizer = torch.optim.Adam(params, lr=lr, **fused)
+            self.optimizer = torch.optim.Adam(param_groups, **fused)
         except (RuntimeError, ValueError):
-            self.optimizer = torch.optim.Adam(params, lr=lr)
+            self.optimizer = torch.optim.Adam(param_groups)
         self.optimizer.state.clear()
-        self.scheduler = torch.optim.lr_scheduler.ReduceLROnPlateau(
-            self.optimizer, factor=self.config.lr_scheduler_factor, patience=self.config.lr_scheduler_patience
+        # Cosine annealing with warm restarts for better convergence
+        self.scheduler = torch.optim.lr_scheduler.CosineAnnealingWarmRestarts(
+            self.optimizer, T_0=1000, T_mult=2, eta_min=1e-6
         )
 
     def train_one_epoch(self, i_train, u_train) -> float:
@@ -789,10 +860,8 @@ class Trainer:
             torch.nn.utils.clip_grad_norm_(self.model.parameters(), self.config.grad_clip_norm)
             self.optimizer.step()
 
-        apply_constraints(self.model)
-
         loss_val = loss.item()
-        self.scheduler.step(loss_val)
+        self.scheduler.step()
         return loss_val
 
     def evaluate(self, i_test, u_test) -> float:
@@ -931,11 +1000,13 @@ class TrainingPipeline:
             i_train=i_train,
             u_target_train=u_train,
             init_lr=1e-7,
-            max_lr=self.config.max_lr,
-            steps=100,
+            max_lr=0.1,
+            steps=50,
             plot_result=False,
         )
-        print(f"Optimal LR: {opt_lr:.2e}")
+        # Enforce minimum LR floor (1e-3) since L-BFGS refinement may leave model in flat region
+        opt_lr = max(opt_lr, 1e-3)
+        print(f"Optimal LR: {opt_lr:.2e} (floored at 1e-3)")
         self.trainer.init_optimizer(opt_lr)
 
         # Training loop
@@ -1004,21 +1075,24 @@ class TrainingPipeline:
                     self.best_weights = state_dict_to_cpu(self.trainer.model)
 
                 # Curriculum learning: non-linear factor
-                if self.trainer.model.non_linear and fid_test > self.config.nl_unfreeze_fid and nl_frozen:
+                # Unfreeze early if model was pre-trained with L-BFGS (high initial fidelity)
+                nl_threshold = min(self.config.nl_unfreeze_fid, 0.80)
+                if self.trainer.model.non_linear and fid_test > nl_threshold and nl_frozen:
                     print(
-                        f" [ FID > {self.config.nl_unfreeze_fid} ] - Unfreezing non-linear factors. ".center(120, '-')
+                        f" [ FID > {nl_threshold:.2f} ] - Unfreezing non-linear factors. ".center(120, '-')
                     )
                     self.trainer.model.nl_factor.requires_grad = True
                     nl_frozen = False
 
                 # Curriculum learning: unbalanced beam splitters
+                sigma_threshold = min(self.config.sigma_unfreeze_fid, 0.75)
                 if (
                     self.trainer.model.unbalanced_beam_splitters
-                    and fid_test > self.config.sigma_unfreeze_fid
+                    and fid_test > sigma_threshold
                     and sigma_frozen
                 ):
                     print(
-                        f" [ FID > {self.config.sigma_unfreeze_fid} ] - Unfreezing splitting ratios. ".center(120, '-')
+                        f" [ FID > {sigma_threshold:.2f} ] - Unfreezing splitting ratios. ".center(120, '-')
                     )
                     self.trainer.model.sigma.requires_grad = True
                     sigma_frozen = False
@@ -1026,6 +1100,18 @@ class TrainingPipeline:
             # Checkpointing
             if epoch % self.config.checkpoint_interval == 0:
                 self._save_checkpoint(epoch)
+
+            # Pre-escape crosstalk check: if stagnating, check for anomalies without LR restart
+            if epochs_no_improve == self.config.escape_patience // 2:
+                n_ill = self._repair_crosstalk(restart_lr=None)
+                if n_ill:
+                    self.xtalk_history["epoch"].append(epoch)
+                    self.xtalk_history["n_ill"].append(n_ill)
+                    print(
+                        f"XT CHECK [stagnation @ epoch {epoch}] -",
+                        f"Found {n_ill} ill-elements in cross-talk matrix. Repaired without LR restart."
+                    )
+                    epochs_no_improve = 0  # Reset stagnation counter after repair
 
             # Escape logic
             if epochs_no_improve >= self.config.escape_patience:
@@ -1111,13 +1197,22 @@ class TrainingPipeline:
                     f"  Decomposition successful (tol={decomp_tol:.0e}). Phase stats: mean={phases_target.mean():.3f}, std={phases_target.std():.3f}"
                 )
 
-                # With ideal diagonal crosstalk, phases ≈ static_phases (since I2 @ xtalk_diag is small initially)
-                # So we can directly use decomposed phases as initial static_phases
+                # Batch-aware initialization: adjust static_phases for mean current
+                # phases = static_phases + I² @ xtalk_diag
+                # We want static_phases ≈ phases_target - mean(I²) @ xtalk_diag
+                with torch.no_grad():
+                    I2_mean = (i_train**2).mean(dim=0)  # (P,)
+                    # Ideal diagonal xtalk
+                    xtalk_diag = torch.full((model.n_phases,), 2 * torch.pi / (self.config.current_2pi**2),
+                                           device=model.device, dtype=model.dtype)
+                    xtalk_diag *= model.xtalk_mask.diagonal().to(model.dtype)
+                    phase_correction = I2_mean * xtalk_diag
+
                 ideal_xtalk = torch.eye(model.n_phases, device=model.device, dtype=model.dtype)
                 ideal_xtalk *= model.xtalk_mask.to(model.dtype)
                 ideal_xtalk *= 2 * torch.pi / (self.config.current_2pi**2)
 
-                model.static_phases.copy_(phases_target)
+                model.static_phases.copy_(phases_target - phase_correction)
                 model.xtalk.copy_(ideal_xtalk)
 
                 # Reset other params
@@ -1130,7 +1225,7 @@ class TrainingPipeline:
                     model.nl_factor.requires_grad = False
 
                 apply_constraints(model)
-                print("  Physics-informed init complete.")
+                print("  Physics-informed init complete (batch-aware).")
             except Exception as e:
                 print(f"  Decomposition failed ({e}), falling back to random init.")
                 reinitialize_model_parameters(model, self.config.current_2pi)
@@ -1397,7 +1492,7 @@ if __name__ == "__main__":
 
     # Test on 6 and 8 modes
     for n_modes in [12]:
-        for arch in ["bell", "clements"]:
+        for arch in ["bell"]:
             print(f"\n{'='*60}")
             print(f" Testing {arch.upper()} N={n_modes} ".center(60, '='))
             print(f"{'='*60}\n")
@@ -1413,14 +1508,14 @@ if __name__ == "__main__":
                 non_linear=True,
                 unbalanced_beam_splitters=True,
                 device=device,
-                dtype=torch.float64,
+                dtype=torch.float32,
             )
             cfg = TrainingConfig(
-                max_epochs=2000,  # quick test
-                target_fidelity=0.995,
-                check_interval=100,
-                xt_check_interval=500,
-                seed=42,
+                # max_epochs=2000,  # quick test
+                # target_fidelity=0.995,
+                # check_interval=100,
+                # xt_check_interval=500,
+                # seed=42,
             )
 
             train_bundle, test_bundle = load_data(
