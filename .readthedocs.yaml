@@ -1,0 +1,33 @@
+# .readthedocs.yaml
+# Configuration for Read the Docs
+# See https://docs.readthedocs.io/en/stable/config-file/v2.html
+
+version: 2
+
+build:
+  os: ubuntu-22.04
+  tools:
+    python: "3.11"
+  jobs:
+    post_create_environment:
+      # Install the package in editable mode with docs dependencies
+      - pip install -e .[docs]
+    post_install:
+      # Install the package with control dependencies for full API docs
+      - pip install -e .[control] || true
+
+# Documentation build configuration
+sphinx:
+  configuration: docs/conf.py
+  fail_on_warning: true
+
+# Optional: Build PDF and ePub
+formats:
+  - pdf
+  - epub
+
+# Optional: Set explicit Python requirements
+# (already handled by pyproject.toml optional dependencies)
+# python:
+#   install:
+#     - requirements: docs/requirements.txt
