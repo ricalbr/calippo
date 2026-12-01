@@ -1,11 +1,9 @@
 # TODO:
 #  - Add simulation for Clements. We need to implement the full remapping.
 #  - Is everything ok for CUDA? e.g. float32/64, etc.
-#  - Compare random calibration to experimental ones to verify the physics. 
+#  - Compare random calibration to experimental ones to verify the physics.
 
 """
-@author: Andrea Crespi, Francesco Ceccarelli, Riccardo Albiero
-
 Synthetic data and calibration generator for Universal Photonic Processors (UPP).
 
 This module provides utilities to generate randomized hardware calibrations

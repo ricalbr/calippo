@@ -1,8 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-@author: Francesco Ceccarelli
-
 Control module for Universal Photonic Processors (UPP).
 
 This module provides a high-level class to automate the characterization of

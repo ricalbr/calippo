@@ -1,6 +1,4 @@
 """
-@author: Andrea Crespi, Francesco Ceccarelli, Riccardo Albiero
-
 Analytical unitary decomposition for Universal Photonic Processors (UPP).
 
 This module provides 2x2 Mach-Zehnder Interferometer (MZI) matrix primitives

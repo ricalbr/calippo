@@ -1,6 +1,4 @@
 """
-@author: Andrea Crespi, Francesco Ceccarelli, Riccardo Albiero
-
 Clements digital twin model for Universal Photonic Processors (UPP).
 
 This module implements the photonic processor digital twin based on the
@@ -232,7 +230,8 @@ class Clements(Mesh):
 
         E = torch.complex(torch.cos(phases), torch.sin(phases))
         screens = torch.ones(L * N, B, dtype=self.cdtype, device=phases.device)
-        screens = screens.index_copy(0, self._phase_pos, E.T).view(L, N, B)
+        # E has shape (B, P), need (P, B) for index_copy along dim 0
+        screens = screens.index_copy(0, self._phase_pos, E.transpose(0, 1)).view(L, N, B)
 
         screens = screens.unbind(0)
         # Every pair of consecutive mixing layers shares the same matrix M[2*p] == M[2*p + 1]

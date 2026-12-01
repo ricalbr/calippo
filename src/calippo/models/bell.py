@@ -1,6 +1,4 @@
 """
-@author: Andrea Crespi, Francesco Ceccarelli, Riccardo Albiero
-
 Bell digital twin model for Universal Photonic Processors (UPP).
 
 This module implements the photonic processor digital twin based on the
@@ -53,8 +51,7 @@ class Bell(Mesh):
 
     @staticmethod
     def bell_xtalk_sign(n_modes: int, dtype: torch.dtype = torch.int8) -> torch.Tensor:
-        """
-        Sign matrix of the thermal cross-talk of a Bell mesh with ``n_modes`` modes.
+        """Sign matrix of the thermal cross-talk of a Bell mesh.
 
         Phase shifters are arranged in ``n_modes`` columns (layers), each with
         ``n_modes - 1`` shifter slots:
@@ -75,19 +72,21 @@ class Bell(Mesh):
         Parameters
         ----------
         n_modes : int
-            Number of optical modes (>= 2).
+            Number of optical modes (>= 2, must be even).
         dtype : torch.dtype, optional
-            Output dtype. Default is torch.int8; use torch.float64/torch.float32 to multiply directly with the model parameters.
+            Output dtype. Default is torch.int8; use torch.float64/torch.float32
+            to multiply directly with model parameters.
 
         Returns
         -------
-        torch.Tensor, shape (n_modes * (n_modes - 1), n_modes * (n_modes - 1))
-            The sign matrix, with the phase ordering of ``bell_shifters``.
+        torch.Tensor
+            Sign matrix of shape ``(P, P)`` where ``P = n_modes * (n_modes - 1)``.
+            Entries are in ``{-1, 0, +1}``.
 
         Raises
         ------
         ValueError
-            If ``n_modes`` is less than 2 or is not an even integer.
+            If ``n_modes`` is less than 2 or not an even integer.
         """
         if n_modes < 2 or n_modes % 2 != 0:
             raise ValueError(f"n_modes must be an even integer >= 2, got {n_modes!r}.")
@@ -117,27 +116,27 @@ class Bell(Mesh):
 
     @staticmethod
     def make_remap(n_modes: int, dtype: torch.dtype = torch.int64) -> torch.Tensor:
-        """
-        Generate the remapping matrix for the Clements -> Bell/Walmsley
-        phase ordering, fully generalized for any even n_modes >= 2.
+        """Generate the Clements-to-Bell phase remapping matrix.
 
-        Parameters:
-        -----------
+        Creates a remapping matrix ``A`` such that ``phases_B = phases_C @ A.T``
+        converts Clements phases to Bell phase ordering.
+
+        Parameters
+        ----------
         n_modes : int
-            Number of optical modes (must be even).
+            Number of optical modes (>= 2, must be even).
         dtype : torch.dtype, optional
             Output dtype. Default is torch.int64.
 
-        Returns:
-        --------
-        torch.Tensor
-            Integer remapping tensor with shape (n_phases, n_phases), where
-            n_phases = n_modes * (n_modes - 1).
-
-        Raises:
+        Returns
         -------
+        torch.Tensor
+            Remapping matrix of shape ``(P, P)`` where ``P = n_modes * (n_modes - 1)``.
+
+        Raises
+        ------
         ValueError
-            If ``n_modes`` is less than 2 or is not an even integer.
+            If ``n_modes`` is less than 2 or not an even integer.
         """
         if n_modes < 2 or n_modes % 2 != 0:
             raise ValueError(f"n_modes must be an even integer >= 2, got {n_modes!r}.")
