@@ -45,6 +45,13 @@ dev = [
     "pre-commit>=3.0",
 ]
 
+docs = [
+    "sphinx>=7.0",
+    "sphinx-rtd-theme>=2.0",
+    "sphinx-copybutton>=0.5",
+    "myst-parser>=2.0",
+]
+
 [project.urls]
 Homepage = "https://github.com/ricalbr/calippo"
 Repository = "https://github.com/ricalbr/calippo"
