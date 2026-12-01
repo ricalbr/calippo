@@ -9,27 +9,35 @@ A Python library for digital twin modeling, calibration, and control of universa
 - Python 3.9 or higher
 - pip 23.0 or higher
 
-### Quick Install (Linux/macOS/Windows)
+### Quick Install — Linux/macOS
 
 ```bash
-# Create a virtual environment
 python -m venv .venv
-
-# Activate it
-# Linux/macOS:
 source .venv/bin/activate
-# Windows (Command Prompt):
-.venv\Scripts\activate.bat
-# Windows (PowerShell):
-.venv\Scripts\Activate.ps1
-
-# Install calippo with core dependencies
 pip install git+https://github.com/ricalbr/calippo.git
 ```
 
-### Install with CUDA Support (GPU Acceleration)
+### Quick Install — Windows (Command Prompt)
+
+```bat
+python -m venv .venv
+.venv\Scripts\activate.bat
+pip install git+https://github.com/ricalbr/calippo.git
+```
+
+### Quick Install — Windows (PowerShell)
+
+```powershell
+python -m venv .venv
+.venv\Scripts\Activate.ps1
+pip install git+https://github.com/ricalbr/calippo.git
+```
+
+### GPU Acceleration (Optional)
 
 For GPU-accelerated training, install PyTorch with CUDA before installing calippo:
+
+**Linux/macOS / Windows (PowerShell):**
 
 ```bash
 # CUDA 12.1 (recommended for most modern GPUs)
@@ -38,27 +46,21 @@ pip install torch --index-url https://download.pytorch.org/whl/cu121
 # CUDA 11.8 (older GPUs)
 pip install torch --index-url https://download.pytorch.org/whl/cu118
 
-# CPU-only (if no GPU available)
-pip install torch --index-url https://download.pytorch.org/whl/cpu
-
 # Then install calippo
 pip install git+https://github.com/ricalbr/calippo.git
 ```
 
-### Install with Optional Dependencies
+**Windows (Command Prompt):**
 
-```bash
-# Development tools (testing, linting, formatting)
-pip install "git+https://github.com/ricalbr/calippo.git[dev]"
+```bat
+REM CUDA 12.1 (recommended for most modern GPUs)
+pip install torch --index-url https://download.pytorch.org/whl/cu121
 
-# Documentation build tools
-pip install "git+https://github.com/ricalbr/calippo.git[docs]"
+REM CUDA 11.8 (older GPUs)
+pip install torch --index-url https://download.pytorch.org/whl/cu118
 
-# Hardware control (Lfiber Switch, Qontrol Q8iv, Santec OPM150)
-pip install "git+https://github.com/ricalbr/calippo.git[control]"
-
-# All optional dependencies
-pip install "git+https://github.com/ricalbr/calippo.git[dev,docs,control]"
+REM Then install calippo
+pip install git+https://github.com/ricalbr/calippo.git
 ```
 
 ### Editable Install (for Development)
@@ -66,7 +68,7 @@ pip install "git+https://github.com/ricalbr/calippo.git[dev,docs,control]"
 ```bash
 git clone https://github.com/ricalbr/calippo.git
 cd calippo
-pip install -e ".[dev,docs,control]"
+pip install -e ".[dev]"
 ```
 
 ### Verify Installation
@@ -160,15 +162,6 @@ pipeline.plot_training_results(save_path='training_results.png')
 ## Documentation
 
 Full documentation is available at: https://ricalbr.github.io/calippo
-
-Or build locally:
-
-```bash
-pip install "git+https://github.com/ricalbr/calippo.git[docs]"
-cd docs
-make html
-# Open docs/_build/html/index.html in your browser
-```
 
 ## Architectures
 
