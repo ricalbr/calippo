@@ -9,23 +9,16 @@ A Python library for digital twin modeling, calibration, and control of universa
 - Python 3.9 or higher
 - pip 23.0 or higher
 
-### Quick Install — Linux/macOS
+### Quick Install 
 
+#### Linux/macOS
 ```bash
 python -m venv .venv
 source .venv/bin/activate
 pip install git+https://github.com/ricalbr/calippo.git
 ```
 
-### Quick Install — Windows (Command Prompt)
-
-```bat
-python -m venv .venv
-.venv\Scripts\activate.bat
-pip install git+https://github.com/ricalbr/calippo.git
-```
-
-### Quick Install — Windows (PowerShell)
+#### Windows (PowerShell)
 
 ```powershell
 python -m venv .venv
@@ -33,43 +26,7 @@ python -m venv .venv
 pip install git+https://github.com/ricalbr/calippo.git
 ```
 
-### GPU Acceleration (Optional)
-
-For GPU-accelerated training, install PyTorch with CUDA before installing calippo:
-
-**Linux/macOS / Windows (PowerShell):**
-
-```bash
-# CUDA 12.1 (recommended for most modern GPUs)
-pip install torch --index-url https://download.pytorch.org/whl/cu121
-
-# CUDA 11.8 (older GPUs)
-pip install torch --index-url https://download.pytorch.org/whl/cu118
-
-# Then install calippo
-pip install git+https://github.com/ricalbr/calippo.git
-```
-
-**Windows (Command Prompt):**
-
-```bat
-REM CUDA 12.1 (recommended for most modern GPUs)
-pip install torch --index-url https://download.pytorch.org/whl/cu121
-
-REM CUDA 11.8 (older GPUs)
-pip install torch --index-url https://download.pytorch.org/whl/cu118
-
-REM Then install calippo
-pip install git+https://github.com/ricalbr/calippo.git
-```
-
-### Editable Install (for Development)
-
-```bash
-git clone https://github.com/ricalbr/calippo.git
-cd calippo
-pip install -e ".[dev]"
-```
+**Note:** For GPU-accelerated training, install PyTorch with CUDA before installing `calippo`. Follow the instructions on the docs.
 
 ### Verify Installation
 
