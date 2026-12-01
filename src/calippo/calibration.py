@@ -716,7 +716,7 @@ class Trainer:
         self.criterion = torch.nn.MSELoss()
         self.optimizer = None
         self.scheduler = None
-        self.scaler = torch.cuda.amp.GradScaler() if config.use_amp and model.device.type == "cuda" else None
+        self.scaler = torch.amp.GradScaler() if config.use_amp and model.device.type == "cuda" else None
 
         self.init_optimizer(lr=config.initial_lr)
 
@@ -774,7 +774,7 @@ class Trainer:
         self.optimizer.zero_grad()
 
         if self.scaler is not None:
-            with torch.cuda.amp.autocast(dtype=torch.float32):
+            with torch.amp.autocast("cuda", dtype=torch.float32):
                 pred = self.model(i_train)
                 loss = self.criterion(pred, u_train)
             self.scaler.scale(loss).backward()
@@ -813,7 +813,7 @@ class Trainer:
         self.model.eval()
         with torch.no_grad():
             if self.scaler is not None:
-                with torch.cuda.amp.autocast(dtype=torch.float32):
+                with torch.amp.autocast("cuda", dtype=torch.float32):
                     pred_test = self.model(i_test)
             else:
                 pred_test = self.model(i_test)
