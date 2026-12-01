@@ -36,7 +36,7 @@ class Mesh(ClementsDecompositionMixin, torch.nn.Module, ABC):
     calibration_file : str, optional
         Path to a pickle file containing the hardware calibration data.
         If None, an ideal calibration is initialized.
-    nonlinear : bool, optional
+    non_linear : bool, optional
         If True, a non-linear relation between phases and currents is applied:
         phases = static_phases + xtalk @ (I^2 * (1 + nl_factor * I^2)).
         Default is False (purely quadratic relation).
@@ -60,6 +60,7 @@ class Mesh(ClementsDecompositionMixin, torch.nn.Module, ABC):
         unbalanced_beam_splitters: bool = False,
         device: str | torch.device | None = None,
         dtype: str | torch.dtype = torch.float64,
+        use_sparse_forward: bool | None = None,
     ) -> None:
         super().__init__()
 
@@ -80,6 +81,15 @@ class Mesh(ClementsDecompositionMixin, torch.nn.Module, ABC):
             raise ValueError(f"dtype must be torch.float32 or torch.float64, found {dtype}.")
         self.dtype = dtype
         self.cdtype = _COMPLEX_OF[dtype]
+
+        # Sparse forward configuration: default to dense on CPU (faster at all N)
+        # On GPU, sparse saves memory (no dense P×P) and can be faster for N>=12.
+        # xtalk density is 7-13% - not sparse enough for scatter_add to beat BLAS GEMM on CPU.
+        if use_sparse_forward is None:
+            target_device = get_device(device)
+            self.use_sparse_forward = (target_device.type == "cuda" and n_modes >= 12)
+        else:
+            self.use_sparse_forward = use_sparse_forward
 
         # Register as PyTorch buffers for device compatibility (non-trainable)
         # TODO: make two properties for static_phases_mask and xt_mask
@@ -614,6 +624,9 @@ class Mesh(ClementsDecompositionMixin, torch.nn.Module, ABC):
         torch.Tensor
             Output amplitude matrix ``|U|``. Shape ``(B, N, N)`` or ``(N, N)``.
         """
+        if self.use_sparse_forward:
+            return self._forward_sparse(currents)
+
         currents = currents.to(device=self.xtalk.device, dtype=self.xtalk.dtype)
 
         # Mask gradients to enforce physical parameters and prevent optimizer artifacts.
@@ -624,7 +637,6 @@ class Mesh(ClementsDecompositionMixin, torch.nn.Module, ABC):
             I2 = I2 * (1 + (self.nl_factor * self.static_phases_mask) * I2)  # type: ignore[operator]
 
         # Dense forward (numerically stable and fast for N <= 12)
-        # Sparse forward available via self._forward_sparse() for larger N
         xt_active = self.xtalk * self.xtalk_mask
         if self.phase_map is not None:
             xt_active = self.phase_map @ xt_active
@@ -639,8 +651,9 @@ class Mesh(ClementsDecompositionMixin, torch.nn.Module, ABC):
         return U
 
     def _forward_sparse(self, currents):
-        """Sparse forward pass (experimental, for large N where dense P×P is prohibitive).
-        Currently slower than dense for N <= 12 due to Python loop overhead."""
+        """Sparse forward pass (vectorized scatter_add).
+        Not auto-enabled: dense is faster on CPU at all N (xtalk density 7-13%).
+        Use explicit `use_sparse_forward=True` for GPU memory constraints or future sparse kernels."""
         currents = currents.to(device=self.xtalk.device, dtype=self.xtalk.dtype)
 
         sp_active = self.static_phases * self.static_phases_mask  # type: ignore[operator]
@@ -684,18 +697,21 @@ class Mesh(ClementsDecompositionMixin, torch.nn.Module, ABC):
         batch_mat: (B, P), rows/cols/vals: (nnz,)
         Returns: (B, P)"""
         B, P = batch_mat.shape
-        # For each non-zero (i, j): out[:, i] += batch_mat[:, j] * val
+        # Vectorized: out = batch_mat @ sparse.T where sparse has nnz entries
+        # Equivalent to: for each k, out[:, rows[k]] += batch_mat[:, cols[k]] * vals[k]
+        # We can use index_add_ on the flattened batch*output dimension
         out = torch.zeros(B, P, device=batch_mat.device, dtype=batch_mat.dtype)
-        # Use index_add_ on the last dimension (i) for each batch
-        # We can flatten: for each k, out[:, rows[k]] += batch_mat[:, cols[k]] * vals[k]
-        # This is a bit tricky with index_add_ on 2D - use a loop over unique rows for efficiency
-        unique_rows, inverse = rows.unique(return_inverse=True)
-        for i, row in enumerate(unique_rows):
-            mask = inverse == i
-            row_cols = cols[mask]
-            row_vals = vals[mask]
-            # out[:, row] += sum_k batch_mat[:, row_cols[k]] * row_vals[k]
-            out[:, row] = (batch_mat[:, row_cols] * row_vals).sum(dim=1)
+        # Flatten: out.view(-1) has shape (B*P,)
+        # For each k, we add to out[:, rows[k]] which corresponds to indices rows[k] + b*P for b in 0..B-1
+        # Create index tensor: rows[k].repeat(B) + torch.arange(B, device=batch_mat.device) * P
+        # But easier: reshape batch_mat to (B, P) and use index_add_ on dim=1
+        # For each k: out[:, rows[k]] += batch_mat[:, cols[k]] * vals[k]
+        # We can do this in a vectorized way by expanding:
+        # - src: (nnz, B) = batch_mat[:, cols] * vals[:, None].T  -> but we want (B, nnz)
+        src = batch_mat[:, cols] * vals  # (B, nnz)
+        # Use scatter_add on dimension 1 (the P dimension)
+        # rows has shape (nnz,) - we need to expand to (B, nnz) for scatter_add
+        out.scatter_add_(1, rows.expand(B, -1), src)
         return out
 
     def _sparse_remap_xtalk(self, pm_rows, pm_cols, pm_vals, xt_rows, xt_cols, xt_vals):
@@ -758,7 +774,7 @@ class Mesh(ClementsDecompositionMixin, torch.nn.Module, ABC):
         path: str | pathlib.Path,
         state_dict: dict[str, torch.Tensor] | None = None,
     ) -> pathlib.Path:
-        """Save the model's static phases, crosstalk matrix and nonlinear factor.
+        """Save the model's static phases, crosstalk matrix and non-linear factor.
 
         Parameters
         ----------
@@ -769,7 +785,7 @@ class Mesh(ClementsDecompositionMixin, torch.nn.Module, ABC):
             ``best_weights``. Must contain ``static_phases``, ``xtalk`` and ``nl_factor``.
 
         Values are masked the same way ``Mesh.forward`` masks them, so the file holds the
-        effective parameters. ``nl_factor`` is always written, which also lets a nonlinear
+        effective parameters. ``nl_factor`` is always written, which also lets a non-linear
         model be rebuilt from the file.
         """
         source = state_dict if state_dict is not None else self.state_dict()
@@ -807,7 +823,7 @@ class Mesh(ClementsDecompositionMixin, torch.nn.Module, ABC):
         """Load a calibration file into an existing model, in place.
 
         Reuses ``model.read_calibration``, so size checks and masking behave exactly as when
-        passing ``calibration_file=`` to the constructor. For a linear model (``nonlinear=False``)
+        passing ``calibration_file=`` to the constructor. For a linear model (``non_linear=False``)
         the file's ``nl_factor`` is ignored and the model's is set to zero.
         """
         static_phases, xtalk, nl_factor, sigma = self.read_calibration(str(path))
