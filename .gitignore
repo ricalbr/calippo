@@ -45,6 +45,8 @@ checkpoints/
 src/**/*.png
 src/**/*.svg
 
+# Test files
+test.py
 # Editors and OS files
 .idea/
 .vscode/
