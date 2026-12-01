@@ -136,7 +136,7 @@ def fidelity(U_target: torch.Tensor, U_exp: torch.Tensor) -> torch.Tensor:
     The fidelity is defined as the normalized absolute trace of the
     overlap between the target and experimental tensors:
 
-        F = |Tr(U_target^H @ U_exp)| / N.
+        F = :math:`|Tr(U_target^H @ U_exp)| / N`.
 
     This metric is sensitive to relative phases but invariant to a
     global phase shift. Supports both single (N, N) and batch (B, N, N)

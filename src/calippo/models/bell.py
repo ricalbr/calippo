@@ -204,6 +204,10 @@ class Bell(Mesh):
     def n_mixing_layers(self) -> int:
         return self.n_modes + 1  # Number of mixing layers (EXCLUDING the phase blocks)
 
+    @property
+    def architecture(self) -> str:
+        return "Bell"
+
     def _build_mixing_structure(self) -> None:
         """
         Precompute constant lookup buffers used by ``_compute_mixing_layer`` and

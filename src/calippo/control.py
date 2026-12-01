@@ -175,7 +175,7 @@ class UniversalPhotonicProcessor:
         Returns
         -------
         np.ndarray
-            NxN array of the reconstructed unitary amplitudes |U_ij|.
+            NxN array of the reconstructed unitary amplitudes :math:`|U_ij|`.
 
         Raises
         ------

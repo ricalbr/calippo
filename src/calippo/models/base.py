@@ -226,6 +226,7 @@ class Mesh(ClementsDecompositionMixin, torch.nn.Module, ABC):
         if verbose:
             on = lambda flag: "Enabled" if flag else "Disabled"
             rows = [
+                ("  Architecture", self.architecture),
                 ("  Modes", self.n_modes),
                 ("  Phases", f"{self.n_phases} tunable, {self.n_used_phases} used"),
                 ("  Calibration", self.calibration_file or "none"),
@@ -267,6 +268,12 @@ class Mesh(ClementsDecompositionMixin, torch.nn.Module, ABC):
     @property
     @abstractmethod
     def n_mixing_layers(self) -> int:
+        pass
+
+    @property
+    @abstractmethod
+    def architecture(self) -> str:
+        """Architecture name: 'Clements' or 'Bell'."""
         pass
 
     @abstractmethod

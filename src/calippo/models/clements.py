@@ -149,6 +149,10 @@ class Clements(Mesh):
     def n_mixing_layers(self) -> int:
         return 2 * self.n_modes  # Number of mixing layers (EXCLUDING the phase blocks)
 
+    @property
+    def architecture(self) -> str:
+        return "Clements"
+
     def _generate_phase_map(self) -> torch.Tensor:
         """
         Constant matrix ``R`` of shape ``(n_phases, n_phases)`` implementing the
