@@ -1,6 +1,7 @@
 # calippo
 **CALI**bration of **P**hotonics **P**r**O**cessors
 
+A Python library for digital twin modeling, calibration, and control of universal photonic processors based on rectangular Mach–Zehnder interferometer meshes. Supports both Clements and Bell architectures with full thermal cross-talk modeling, non-linear phase shifters, and unbalanced beam splitters.
 
 ## Installation
 The package can be installed using `pip` (Python version `3.11` or above is suggested)
@@ -59,6 +60,10 @@ processor.export_calibration("calibration.pkl", state_dict=pipeline.best_weights
 
 ## Issues
 
-To request features or report bugs open an issue [here](https://github.com/ricalbr/calippo/issues)
+To request features or report bugs, please open an issue [here](https://github.com/ricalbr/calippo/issues).
 
 ---
+
+## License
+
+MIT License — see [LICENSE](LICENSE) for details.
