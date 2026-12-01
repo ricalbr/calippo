@@ -61,12 +61,14 @@ class Mesh(ClementsDecompositionMixin, torch.nn.Module, ABC):
         device: str | torch.device | None = None,
         dtype: str | torch.dtype = torch.float64,
         use_sparse_forward: bool | None = None,
+        verbose: bool = True,
     ) -> None:
         super().__init__()
 
         if n_modes % 2 != 0:
             n_modes -= 1
-            print("Modes must be EVEN for this version.\n", f"We shall take {n_modes} modes.")
+            if verbose:
+                print("Modes must be EVEN for this version.\n", f"We shall take {n_modes} modes.")
 
         self.n_modes = n_modes  # Number of modes
         self.n_phases = (n_modes - 1) * n_modes  # Number of tunable parameters
@@ -212,7 +214,7 @@ class Mesh(ClementsDecompositionMixin, torch.nn.Module, ABC):
         self.static_phases = torch.nn.Parameter(sp)
         self.xtalk = torch.nn.Parameter(xt)
         self.nl_factor = torch.nn.Parameter(nl)
-        self.sigma = torch.nn.Parameter(sigma)
+        self.sigma = torch.nn.Parameter(sigma, requires_grad=unbalanced_beam_splitters)
 
         with torch.no_grad():
             self.register_buffer("M", self._compute_mixing_layer(), persistent=False)
@@ -221,21 +223,22 @@ class Mesh(ClementsDecompositionMixin, torch.nn.Module, ABC):
         self.to(get_device(device))  # moves parameters and every registered buffer (masks, M, lookup tables)
 
         # Output
-        on = lambda flag: "Enabled" if flag else "Disabled"
-        rows = [
-            ("  Modes", self.n_modes),
-            ("  Phases", f"{self.n_phases} tunable, {self.n_used_phases} used"),
-            ("  Calibration", self.calibration_file or "none"),
-            ("  Unbalanced BS", on(self.unbalanced_beam_splitters)),
-            ("  Non-linear", on(self.non_linear)),
-            ("  Device", f"{self.device}"),
-            ("  Dtype", f"{self.dtype} / {self.cdtype}"),
-        ]
-        width = max(len(label) for label, _ in rows)
-        print(" PROCESSOR MODEL SUMMARY ".center(40, "-"))
-        for label, value in rows:
-            print(f"{label:<{width}} : {value}")
-        print()
+        if verbose:
+            on = lambda flag: "Enabled" if flag else "Disabled"
+            rows = [
+                ("  Modes", self.n_modes),
+                ("  Phases", f"{self.n_phases} tunable, {self.n_used_phases} used"),
+                ("  Calibration", self.calibration_file or "none"),
+                ("  Unbalanced BS", on(self.unbalanced_beam_splitters)),
+                ("  Non-linear", on(self.non_linear)),
+                ("  Device", f"{self.device}"),
+                ("  Dtype", f"{self.dtype} / {self.cdtype}"),
+            ]
+            width = max(len(label) for label, _ in rows)
+            print(" PROCESSOR MODEL SUMMARY ".center(40, "-"))
+            for label, value in rows:
+                print(f"{label:<{width}} : {value}")
+            print()
 
     @property
     def device(self) -> torch.device:
