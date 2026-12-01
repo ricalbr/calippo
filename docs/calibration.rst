@@ -208,6 +208,179 @@ Usage Example
    # Plot results
    pipeline.plot_training_results(save_path='training_results.png')
 
+Training Configuration Examples
+-------------------------------
+
+The :class:`TrainingConfig` dataclass supports multiple optimizer and loss function
+combinations. Below are two common configurations for different calibration scenarios.
+
+**Example 1: Standard Calibration with Adam + Hybrid Loss**
+
+This configuration balances mean squared error and fidelity objectives, suitable for
+general-purpose calibration of synthetic or experimental data.
+
+.. code-block:: python
+
+   from calippo.models import Bell
+   from calippo.calibration import (
+       TrainingConfig, Trainer, TrainingPipeline, load_data
+   )
+   import torch
+
+   processor = Bell(
+       n_modes=6,
+       non_linear=True,
+       unbalanced_beam_splitters=True,
+       dtype=torch.float64,
+   )
+
+   config = TrainingConfig(
+       seed=42,
+       max_epochs=50000,
+       target_fidelity=0.9999,
+       check_interval=250,
+       xt_check_interval=1000,
+       optimizer='adam',
+       loss='hybrid',
+       fidelity_weight=0.5,
+       initial_lr=1e-3,
+       max_lr=1.0,
+       lr_scheduler_patience=200,
+       lr_scheduler_factor=0.5,
+       nl_unfreeze_fid=0.99,
+       sigma_unfreeze_fid=0.98,
+       grad_clip_norm=1.0,
+       use_amp=False,
+       checkpoint_interval=1000,
+       checkpoint_dir='checkpoints/hybrid_adam/',
+   )
+
+   train_data, test_data = load_data(
+       'data/synthetic_datasets/bell_6modes_random_data.pkl',
+       train_ratio=config.train_ratio,
+       device='cuda'
+   )
+
+   trainer = Trainer(processor, config)
+   pipeline = TrainingPipeline(trainer, config)
+
+   success, epochs, best_fid = pipeline.run(
+       train_data, test_data,
+       data_filepath='data/synthetic_datasets/bell_6modes_random_data.pkl'
+   )
+
+   if pipeline.best_weights:
+       processor.export_calibration(
+           'calibrated_bell_6_hybrid.pkl',
+           state_dict=pipeline.best_weights
+       )
+
+   pipeline.plot_training_results(save_path='training_hybrid_adam.png')
+
+**Example 2: High-Precision Calibration with Cosine Annealing + Fidelity Loss**
+
+This configuration uses a cosine annealing learning rate schedule with pure fidelity
+loss, targeting maximum unitary reconstruction accuracy. Recommended when the
+primary metric is test-set fidelity and the data is high-quality.
+
+.. code-block:: python
+
+   from calippo.models import Clements
+   from calippo.calibration import (
+       TrainingConfig, Trainer, TrainingPipeline, load_data
+   )
+   import torch
+
+   processor = Clements(
+       n_modes=6,
+       non_linear=True,
+       unbalanced_beam_splitters=True,
+       dtype=torch.float64,
+   )
+
+   config = TrainingConfig(
+       seed=123,
+       max_epochs=30000,
+       target_fidelity=0.99999,
+       check_interval=100,
+       xt_check_interval=500,
+       optimizer='cosine',
+       loss='fidelity',
+       initial_lr=5e-3,
+       max_lr=1.0,
+       lr_scheduler_patience=200,
+       lr_scheduler_factor=0.5,
+       nl_unfreeze_fid=0.995,
+       sigma_unfreeze_fid=0.99,
+       grad_clip_norm=0.5,
+       use_amp=True,
+       checkpoint_interval=500,
+       checkpoint_dir='checkpoints/fidelity_cosine/',
+   )
+
+   train_data, test_data = load_data(
+       'data/synthetic_datasets/clements_6modes_random_data.pkl',
+       train_ratio=config.train_ratio,
+       device='cuda'
+   )
+
+   trainer = Trainer(processor, config)
+   pipeline = TrainingPipeline(trainer, config)
+
+   success, epochs, best_fid = pipeline.run(
+       train_data, test_data,
+       data_filepath='data/synthetic_datasets/clements_6modes_random_data.pkl'
+   )
+
+   if pipeline.best_weights:
+       processor.export_calibration(
+           'calibrated_clements_6_fidelity.pkl',
+           state_dict=pipeline.best_weights
+       )
+
+   pipeline.plot_training_results(save_path='training_fidelity_cosine.png')
+
+**Optimizer Options**
+
+.. list-table::
+   :header-rows: 1
+   :widths: 20 30 50
+
+   * - Optimizer
+     - ``optimizer`` value
+     - Description
+   * - Adam
+     - ``'adam'``
+     - Standard Adam with ReduceLROnPlateau scheduling
+   * - Adam + L-BFGS
+     - ``'adam+lbgs'``
+     - Adam warmup followed by L-BFGS refinement (experimental)
+   * - Cosine Annealing
+     - ``'cosine'``
+     - Cosine annealing with warm restarts
+   * - OneCycle
+     - ``'onecycle'``
+     - One-cycle policy with peak LR at ``max_lr``
+
+**Loss Function Options**
+
+.. list-table::
+   :header-rows: 1
+   :widths: 20 20 60
+
+   * - Loss
+     - ``loss`` value
+     - Description
+   * - MSE
+     - ``'mse'``
+     - Mean squared error on amplitude matrices
+   * - Fidelity
+     - ``'fidelity'``
+     - 1 - fidelity(U_target, U_reconstructed)
+   * - Hybrid
+     - ``'hybrid'``
+     - Weighted combination: ``fidelity_weight * fidelity + (1 - fidelity_weight) * mse``
+
 Physics-Informed Initialization
 -------------------------------
 

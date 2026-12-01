@@ -40,11 +40,11 @@ Supported Architectures
      - Reference
      - Key Characteristics
    * - **Clements**
-     - Optica 3.12 (2016): 1460-1465
+     - Optica 3.12 (2016): 1460–1465
      - Rectangular mesh, analytical decomposition, 2N mixing layers
    * - **Bell**
      - APL Photonics 6.7 (2021): 070804
-     - Bell rectangular mesh, Clements-to-Bell phase remapping, N+1 mixing layers
+     - Rectangular mesh with phase remapping, N+1 mixing layers
 
 Installation
 ------------
