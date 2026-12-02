@@ -129,6 +129,7 @@ Full documentation is available [here](https://calippo.readthedocs.io/en/latest/
 
 Both share the same parameter structure and calibration file format.
 
+<!---
 ## Citation
 
 If you use calippo in your research, please cite:
@@ -141,6 +142,7 @@ If you use calippo in your research, please cite:
   url = {https://github.com/ricalbr/calippo},
 }
 ```
+--->
 
 ## License
 
