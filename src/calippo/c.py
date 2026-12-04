@@ -72,6 +72,7 @@ class TrainingConfig:
 
     # Reproducibility
     seed: int = 42
+    batch_size = 640
 
 
 def linear_init_parameters(
@@ -364,7 +365,7 @@ class Trainer:
             self.optimizer, factor=self.config.lr_scheduler_factor, patience=self.config.lr_scheduler_patience
         )
 
-    def train_one_epoch(self, i_train, u_train) -> float:
+    def train_one_epoch(self, dataloader) -> float:
         if self.optimizer is None or self.scheduler is None:
             raise ValueError(
                 "Set the optimizer and scheduler before proceeding with training:\n",
@@ -373,6 +374,8 @@ class Trainer:
 
         self.model.train()
         self.optimizer.zero_grad()
+
+        i_train, u_train = next(dataloader)
 
         pred = self.model(i_train)
         loss = self.criterion(pred, u_train)
@@ -423,13 +426,15 @@ class TrainingPipeline:
 
         # Re-init and Find LR
         reinitialize_model_parameters(self.trainer.model, self.config.current_2pi) # TODO: improve here
-        opt_lr = lr_finder(
-            model=self.trainer.model,
-            optimizer=self.trainer.optimizer,
-            criterion=self.trainer.criterion,
-            i_train=i_train,
-            u_target_train=u_train,
-        )
+        # opt_lr = lr_finder(
+        #     model=self.trainer.model,
+        #     optimizer=self.trainer.optimizer,
+        #     criterion=self.trainer.criterion,
+        #     i_train=i_train,
+        #     u_target_train=u_train,
+        #     plot=False,
+        # )
+        opt_lr = 1.48e-3
         self.trainer.init_optimizer(opt_lr)
         print(f"Best LR: {opt_lr:.3e}")
 
@@ -442,9 +447,11 @@ class TrainingPipeline:
         nl_frozen = True
         sigma_frozen = True
         start_time = time.perf_counter()
+        periodic_fix = True
+
         for epoch in range(self.config.max_epochs):
 
-            loss = self.trainer.train_one_epoch(i_train, u_train)
+            loss = self.trainer.train_one_epoch(train_loader)
 
             # Stagnation tracking
             if loss < best_loss * (1.0 - self.config.min_loss_rel_delta):
@@ -457,7 +464,7 @@ class TrainingPipeline:
             else:
                 xtci = self.config.xt_check_interval
 
-            if self.config.xt_check_interval and epoch % xtci == 0:
+            if self.config.xt_check_interval and epoch % xtci == 0 and periodic_fix:
                 n_ill = self._repair_crosstalk()
                 if n_ill > self.trainer.model.n_modes // 2 and xtci >= self.config.xt_check_interval:
                     print(f"XT FIX [periodic] - Found {n_ill} ill-elements in cross-talk matrix.")
@@ -512,6 +519,7 @@ class TrainingPipeline:
                     print(" [ FID > 0.98 ] - Unfreezing splitting ratios learning. ".center(120, '-'))
                     self.trainer.model.sigma.requires_grad = True
                     sigma_frozen = False
+                    periodic_fix = False
 
                 # Save best weights globally
                 if fid_test > self.best_overall_fidelity:
@@ -526,18 +534,20 @@ class TrainingPipeline:
             if epochs_no_improve >= self.config.escape_patience:
                 if escape_attempts >= self.config.max_escape_attempts:
                     print("Max escape attempts reached. Abandoning start.")
+                    break
 
-                # Check cross-talk matrix
-                n_ill = self._repair_crosstalk(restart_lr=opt_lr)
-                if n_ill:
-                    escape_attempts += 1
-                    epochs_no_improve = 0
-                    print(
-                        f"XT FIX [{escape_attempts}/{self.config.max_escape_attempts}] -",
-                        f"Found {n_ill} ill-elements in cross-talk matrix.",
-                    )
+                # # Check cross-talk matrix
+                # n_ill = self._repair_crosstalk(restart_lr=opt_lr)
+                # if n_ill:
+                #     escape_attempts += 1
+                #     epochs_no_improve = 0
+                #     print(
+                #         f"XT FIX [{escape_attempts}/{self.config.max_escape_attempts}] -",
+                #         f"Found {n_ill} ill-elements in cross-talk matrix.",
+                #     )
                 else:
-                    print("Stagnation detected but no anomalies found. Moving to next start.\n")
+                    print("Stagnation detected but no anomalies found.\n")
+                    break
 
     def _repair_crosstalk(self, restart_lr: float | None = None) -> int:
         """Look for anomalous cross-talk coefficients and reset them (bad diagonals also get new random static
@@ -755,25 +765,44 @@ def load_data(
     )
 
 class DataLoader:
-    """Yields minibatches of (currents, targets) with shuffled order each epoch.
-    Keeps (current, matrix) pairs together; only order is randomized.
-    """
+    """Infinite iterator over minibatches; each epoch consumes every sample."""
     def __init__(self, currents: torch.Tensor, targets: torch.Tensor,
-                 batch_size: int, shuffle: bool = True, device: torch.device | None = None):
+                 batch_size: int, shuffle: bool = True,
+                 device: torch.device | None = None):
+        if batch_size <= 0:
+            raise ValueError("batch_size must be positive")
+        if len(currents) != len(targets):
+            raise ValueError("currents and targets must have the same length")
+        if len(currents) == 0:
+            raise ValueError("dataset must not be empty")
+
         self.currents = currents
         self.targets = targets
         self.batch_size = batch_size
         self.shuffle = shuffle
         self.device = device or currents.device
         self.n_samples = len(currents)
-        self.indices = torch.arange(self.n_samples, device=self.device)
+        self.position = 0
+        self._start_epoch()
+
+    def _start_epoch(self):
+        if self.shuffle:
+            self.indices = torch.randperm(self.n_samples, device=self.device)
+        else:
+            self.indices = torch.arange(self.n_samples, device=self.device)
+        self.position = 0
 
     def __iter__(self):
-        if self.shuffle:
-            self.indices = self.indices[torch.randperm(self.n_samples, device=self.device)]
-        for i in range(0, self.n_samples, self.batch_size):
-            idx = self.indices[i:i + self.batch_size]
-            yield self.currents[idx], self.targets[idx]
+        return self
+
+    def __next__(self):
+        if self.position >= self.n_samples:
+            self._start_epoch()
+
+        end = min(self.position + self.batch_size, self.n_samples)
+        idx = self.indices[self.position:end]
+        self.position = end
+        return self.currents[idx], self.targets[idx]
 
     def __len__(self):
         return (self.n_samples + self.batch_size - 1) // self.batch_size
