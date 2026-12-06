@@ -30,7 +30,7 @@ import pathlib
 import pickle
 import time
 from dataclasses import dataclass
-from typing import Callable
+from typing import Callable, Optional
 import warnings
 
 import matplotlib.pyplot as plt
@@ -68,18 +68,30 @@ class TrainingConfig:
     lr_scheduler_factor: float = 0.5
     min_lr: float = 1e-6  # Minimum learning rate to prevent over-decay
 
-    # L-BFGS Second-Phase Optimization (for breaking 99.4% stagnation)
-    # Multi-threshold triggers: L-BFGS re-enables at each fidelity level
-    lbfgs_trigger_fidelities: tuple[float, ...] = (0.90, 0.95, 0.98, 0.99, 0.9975)
-    lbfgs_phases_per_threshold: tuple[int, ...] = (2, 2, 2, 2, 10)  # More phases at 0.9975 for fine convergence
-    lbfgs_patience: int = 1                  # Check intervals at trigger_fidelity before switching
-    lbfgs_max_iter: int = 200                # Max L-BFGS iterations per phase (increased for final convergence)
-    lbfgs_history_size: int = 20             # Curvature pairs
+    # Per-parameter-group LR multipliers for Adam (base_lr * multiplier)
+    # static_phases: 1.0 (base), xtalk: 0.1, nl_factor: 0.01, sigma: 0.5
+    adam_lr_multipliers: Optional[dict[str, float]] = None  # Set in __post_init__
+
+    # L-BFGS Final Optimization (single phase at end for hard convergence)
+    lbfgs_max_iter: int = 500                # Max L-BFGS iterations for final phase
+    lbfgs_history_size: int = 50             # Curvature pairs (20-100)
     lbfgs_line_search: str = "strong_wolfe"  # Line search method
     lbfgs_tolerance_grad: float = 1e-9
     lbfgs_tolerance_change: float = 1e-12
     lbfgs_min_improvement: float = 1e-4      # Min fidelity gain to continue L-BFGS
     lbfgs_fid_weight: float = 0.5            # Fidelity weight in L-BFGS loss
+
+    # L-BFGS vs Decayed Adam Comparison (run both from same checkpoint at end, pick by val fidelity)
+    compare_lbfgs_vs_adam_decay: bool = True
+    adam_decay_lr: float = 1e-4              # Starting LR for decayed Adam
+    adam_decay_min_lr: float = 1e-6          # Decay target (min LR)
+    adam_decay_eps: float = 1e-10            # Adam eps for numerical stability
+    adam_decay_steps: int = 5000             # Fixed budget of steps for decayed Adam
+    adam_decay_patience: int = 200           # ReduceLROnPlateau patience
+    comparison_trigger_fidelity: float = 0.9975  # Fidelity at which to run final comparison
+
+    # Overfitting detection
+    overfit_patience: int = 5                # Stop if val fid drops this many checks while train fid rises
 
     # Checkpointing
     checkpoint_interval: int = 5000
@@ -89,12 +101,21 @@ class TrainingConfig:
     seed: int = 42
     batch_size: int = 640
 
-    # Deterministic Hybrid Training (Phase 1: mini-batch Adam → Phase 2: full-batch L-BFGS)
+    # Deterministic Hybrid Training (Phase 1: mini-batch Adam → Phase 2: full-batch Adam)
     use_hybrid_training: bool = True
     hybrid_switch_fidelity: float = 0.99      # Switch to full-batch at this fidelity
     fixed_lr: float = 1e-3                    # Fixed LR after switch (no scheduler)
     disable_xt_fix_after_switch: bool = True  # Disable periodic XT fixes in Phase 2
     delay_curriculum_until: float = 0.9975     # Delay nl_factor/sigma unfreezing to this fidelity
+
+    def __post_init__(self):
+        if self.adam_lr_multipliers is None:
+            self.adam_lr_multipliers = {
+                'static_phases': 1.0,
+                'xtalk': 0.1,
+                'nl_factor': 0.01,
+                'sigma': 0.5,
+            }
 
 
 def linear_init_parameters(
@@ -374,22 +395,45 @@ class Trainer:
 
         self.init_optimizer(lr=1e-7)
 
-    def init_optimizer(self, lr: float, use_fixed_lr: bool = False):
-        """Initialize optimizer.
+    def init_optimizer(self, lr: float, use_fixed_lr: bool = False, lr_multipliers: dict[str, float] | None = None,
+                       eps: float | None = None):
+        """Initialize optimizer with per-parameter-group learning rates.
 
         Args:
-            lr: Learning rate
+            lr: Base learning rate
             use_fixed_lr: If True, use fixed LR without scheduler (for deterministic Phase 2).
                          If False, use ReduceLROnPlateau scheduler (default Phase 1 behavior).
+            lr_multipliers: Dict mapping parameter names to LR multipliers (base_lr * multiplier).
+                           If None, uses config.adam_lr_multipliers.
+            eps: Adam epsilon (for numerical stability at very low LR). If None, uses default 1e-8.
         """
-        params = list(self.model.parameters())
+        if lr_multipliers is None:
+            lr_multipliers = self.config.adam_lr_multipliers
+
+        # Build parameter groups based on parameter names
+        param_groups = []
+        for name, param in self.model.named_parameters():
+            if not param.requires_grad:
+                continue
+            multiplier = lr_multipliers.get(name, 1.0)
+            param_groups.append({'params': [param], 'lr': lr * multiplier, 'name': name})
+
+        if not param_groups:
+            raise ValueError("No trainable parameters found")
+
         try:
             # Fused Adam: one kernel for all parameters instead of several per parameter (CUDA only).
-            fused = {"fused": True} if self.model.device.type == "cuda" else {}
-            self.optimizer = torch.optim.Adam(params, lr=lr, **fused)
+            if self.model.device.type == "cuda":
+                self.optimizer = torch.optim.Adam(param_groups, fused=True, eps=eps if eps is not None else 1e-8)
+            else:
+                self.optimizer = torch.optim.Adam(param_groups, eps=eps if eps is not None else 1e-8)
         except (RuntimeError, ValueError):
-            self.optimizer = torch.optim.Adam(params, lr=lr)
+            self.optimizer = torch.optim.Adam(param_groups, eps=eps if eps is not None else 1e-8)
         self.optimizer.state.clear()
+
+        # Log the effective LRs per group
+        for pg in self.optimizer.param_groups:
+            Log.info(f"Optimizer group '{pg.get('name', 'unnamed')}': lr={pg['lr']:.2e}")
 
         if use_fixed_lr:
             # Fixed LR mode: no scheduler for deterministic convergence
@@ -448,11 +492,7 @@ class TrainingPipeline:
         self._checkpoint_path = pathlib.Path(config.checkpoint_dir)
         self._checkpoint_path.mkdir(parents=True, exist_ok=True)
 
-        # L-BFGS state (multi-threshold)
-        self.lbfgs_phases_used = 0
-        self.lbfgs_threshold_idx = 0          # Which trigger threshold we're at
-        self.lbfgs_phases_used_at_threshold = 0  # Phases used at current threshold
-        self.epochs_at_trigger_fidelity = 0
+        # L-BFGS state (single final phase)
         self.in_lbfgs_phase = False
 
         # Hybrid training state
@@ -636,51 +676,57 @@ class TrainingPipeline:
                     epochs_no_improve = 0
                     best_loss = loss  # Reset best loss for new phase
 
-                    # 7. Advance L-BFGS threshold to 0.999 for fine-tuning
-                    # Find the 0.999 threshold index
-                    for idx, trig in enumerate(self.config.lbfgs_trigger_fidelities):
-                        if trig >= 0.9975:
-                            self.lbfgs_threshold_idx = idx
-                            self.lbfgs_phases_used_at_threshold = 0
-                            self.epochs_at_trigger_fidelity = 0
-                            Log.info(f"L-BFGS threshold advanced to {trig} (index {idx})")
+                # Final L-BFGS vs Adam Decay Comparison (only at end, near target fidelity)
+                # Trigger once when fidelity reaches comparison_trigger_fidelity and not done yet
+                # L-BFGS branch commented out - only run Adam Decay phase
+                if (self.config.compare_lbfgs_vs_adam_decay
+                        and not getattr(self, '_final_comparison_done', False)
+                        and fid_test >= self.config.comparison_trigger_fidelity):
+                    Log.info(f"Running final Adam Decay phase at fidelity {fid_test:.6f}")
+
+                    # Save comparison base checkpoint (model + optimizer state)
+                    comparison_base_state = {
+                        'model_state': copy.deepcopy(self.trainer.model.state_dict()),
+                        'optimizer_state': copy.deepcopy(self.trainer.optimizer.state_dict()),
+                        'scheduler_state': copy.deepcopy(self.trainer.scheduler.state_dict()) if self.trainer.scheduler else None,
+                    }
+
+                    # Branch B only: Adam Decay (full final optimization)
+                    adam_improved, adam_fid = self._run_adam_decay_phase(i_train, u_train, i_test, u_test)
+                    adam_model_state = copy.deepcopy(self.trainer.model.state_dict())
+                    adam_optimizer_state = copy.deepcopy(self.trainer.optimizer.state_dict())
+
+                    Log.info(f"Final Adam Decay fidelity: {adam_fid:.6f}")
+                    improved, new_fid = adam_improved, adam_fid
+
+                    self._final_comparison_done = True
+
+                    if improved:
+                        Log.info(f"Final comparison improved fidelity: {new_fid:.6f}")
+                        epochs_no_improve = 0
+                        if new_fid > self.best_overall_fidelity:
+                            self.best_overall_fidelity = new_fid
+                            self.best_weights = state_dict_to_cpu(self.trainer.model)
+
+                    # Restore best model state from Adam decay
+                    self.trainer.model.load_state_dict(adam_model_state)
+                    self.trainer.model.M = self.trainer.model._compute_mixing_layer()
+                    self.trainer.optimizer.load_state_dict(adam_optimizer_state)
+
+                # Overfitting detection: stop if val fid drops while train fid rises
+                if hasattr(self, '_prev_fid_test') and hasattr(self, '_prev_fid_train'):
+                    if (fid_test < self._prev_fid_test - 1e-6 and fid_train > self._prev_fid_train + 1e-6):
+                        self._overfit_counter = getattr(self, '_overfit_counter', 0) + 1
+                        if self._overfit_counter >= self.config.overfit_patience:
+                            Log.warn(f"Overfitting detected: val fidelity dropped {self._overfit_counter} checks while train fidelity rose. Restoring best weights.")
+                            if self.best_weights is not None:
+                                self.trainer.model.load_state_dict(self.best_weights)
+                                self.trainer.model.M = self.trainer.model._compute_mixing_layer()
                             break
-
-                # L-BFGS Multi-Threshold Trigger
-                if not self.in_lbfgs_phase and self.lbfgs_threshold_idx < len(self.config.lbfgs_trigger_fidelities):
-                    current_trigger = self.config.lbfgs_trigger_fidelities[self.lbfgs_threshold_idx]
-                    max_phases_at_threshold = self.config.lbfgs_phases_per_threshold[self.lbfgs_threshold_idx]
-
-                    if fid_test >= current_trigger and self.lbfgs_phases_used_at_threshold < max_phases_at_threshold:
-                        self.epochs_at_trigger_fidelity += 1
-                        if self.epochs_at_trigger_fidelity >= self.config.lbfgs_patience:
-                            phase_num = self.lbfgs_phases_used + 1
-                            total_phases = sum(self.config.lbfgs_phases_per_threshold[:self.lbfgs_threshold_idx + 1])
-                            Log.lbfgs_phase(phase_num, total_phases, current_trigger)
-                            self.in_lbfgs_phase = True
-                            improved, new_fid = self._run_lbfgs_phase(i_train, u_train, i_test, u_test)
-                            self.lbfgs_phases_used += 1
-                            self.lbfgs_phases_used_at_threshold += 1
-                            self.in_lbfgs_phase = False
-                            self.epochs_at_trigger_fidelity = 0
-                            if improved:
-                                Log.info(f"L-BFGS improved fidelity: {new_fid:.6f}")
-                                epochs_no_improve = 0  # Reset stagnation counter
-                                if new_fid > self.best_overall_fidelity:
-                                    self.best_overall_fidelity = new_fid
-                                    self.best_weights = state_dict_to_cpu(self.trainer.model)
-                            else:
-                                Log.info("L-BFGS did not improve, continuing with Adam")
                     else:
-                        # Reset counter if fidelity drops below current trigger
-                        if fid_test < current_trigger:
-                            self.epochs_at_trigger_fidelity = 0
-
-                    # Advance to next threshold if phases at current threshold are exhausted
-                    if self.lbfgs_phases_used_at_threshold >= max_phases_at_threshold:
-                        self.lbfgs_threshold_idx += 1
-                        self.lbfgs_phases_used_at_threshold = 0
-                        self.epochs_at_trigger_fidelity = 0
+                        self._overfit_counter = 0
+                self._prev_fid_test = fid_test
+                self._prev_fid_train = fid_train
 
             # Escape Logic (Phase 1 only - Phase 2 is deterministic full-batch, no escape needed)
             if self.hybrid_phase == 1 and epochs_no_improve >= self.config.escape_patience:
@@ -759,15 +805,14 @@ class TrainingPipeline:
         return params
 
     def _run_lbfgs_phase(self, i_train, u_train, i_test, u_test) -> tuple[bool, float]:
-        """Execute one L-BFGS optimization phase on full batch.
+        """Execute final L-BFGS optimization phase on full batch.
 
         Returns (improved, best_fidelity).
         """
         model = self.trainer.model
         config = self.config
 
-        total_phases = sum(config.lbfgs_phases_per_threshold[:self.lbfgs_threshold_idx + 1])
-        print(f"  L-BFGS Phase {self.lbfgs_phases_used + 1}/{total_phases} starting...")
+        print(f"  Final L-BFGS Phase starting (max_iter={config.lbfgs_max_iter}, history_size={config.lbfgs_history_size})...")
 
         # 1. Build flat parameter list
         lbfgs_params = self._get_lbfgs_params(model)
@@ -868,6 +913,101 @@ class TrainingPipeline:
 
         return improvement > 0, best_fid
 
+    def _run_adam_decay_phase(self, i_train, u_train, i_test, u_test) -> tuple[bool, float]:
+        """Execute Adam with decay phase on full batch for comparison with L-BFGS.
+
+        Uses small LR, decays toward min_lr, with eps ~ 1e-10.
+        Returns (improved, best_fidelity).
+        """
+        model = self.trainer.model
+        config = self.config
+
+        print(f"  Adam Decay Phase starting (budget: {config.adam_decay_steps} steps)...")
+
+        # 1. Save current model state for potential rollback
+        model_state = copy.deepcopy(model.state_dict())
+
+        # 2. Create full-batch DataLoader (no shuffle, deterministic)
+        train_loader = DataLoader(i_train, u_train, batch_size=len(i_train), shuffle=False, device=i_train.device)
+
+        # 3. Initialize Adam with decay parameters and per-group LRs
+        self.trainer.init_optimizer(
+            lr=config.adam_decay_lr,
+            use_fixed_lr=False,  # Use scheduler for decay
+            lr_multipliers=config.adam_lr_multipliers,
+            eps=config.adam_decay_eps,
+        )
+        # Override scheduler with more aggressive decay settings
+        self.trainer.scheduler = torch.optim.lr_scheduler.ReduceLROnPlateau(
+            self.trainer.optimizer,
+            factor=0.5,
+            patience=config.adam_decay_patience,
+            min_lr=config.adam_decay_min_lr,
+        )
+
+        # 4. Run Adam decay phase
+        criterion = self.trainer.criterion
+        prev_fid = self.trainer.evaluate(i_test, u_test)
+        best_fid = prev_fid
+        best_model_state = copy.deepcopy(model.state_dict())
+        best_optimizer_state = copy.deepcopy(self.trainer.optimizer.state_dict())
+        epochs_no_improve = 0
+
+        for step in range(config.adam_decay_steps):
+            model.train()
+            self.trainer.optimizer.zero_grad()
+
+            i_batch, u_batch = next(train_loader)
+            pred = model(i_batch)
+            loss = criterion(pred, u_batch)
+
+            loss.backward()
+            self.trainer.optimizer.step()
+            apply_constraints(model)
+
+            loss_val = loss.item()
+
+            # Evaluate every check_interval steps
+            if (step + 1) % config.check_interval == 0:
+                fid_test = self.trainer.evaluate(i_test, u_test)
+                fid_train = self.trainer.evaluate(i_train, u_train)
+                current_lr = self.trainer.optimizer.param_groups[0]['lr']
+                Log.lbfgs_iter(step + 1, fid_train, fid_test, loss_val)  # Reuse L-BFGS logging
+
+                # Step scheduler on validation loss
+                self.trainer.scheduler.step(loss_val)
+                # Enforce minimum LR
+                for pg in self.trainer.optimizer.param_groups:
+                    if pg['lr'] < config.adam_decay_min_lr:
+                        pg['lr'] = config.adam_decay_min_lr
+
+                if fid_test > best_fid:
+                    best_fid = fid_test
+                    best_model_state = copy.deepcopy(model.state_dict())
+                    best_optimizer_state = copy.deepcopy(self.trainer.optimizer.state_dict())
+                    epochs_no_improve = 0
+                else:
+                    epochs_no_improve += 1
+
+                # Early stopping: minimal improvement over patience
+                if epochs_no_improve >= config.adam_decay_patience // config.check_interval + 1:
+                    Log.info(f"Adam decay converged (no improvement for {epochs_no_improve} checks)")
+                    break
+
+                prev_fid = fid_test
+
+        # 5. Restore best model state
+        model.load_state_dict(best_model_state)
+        model.M = model._compute_mixing_layer()
+
+        # 6. Restore best optimizer state
+        self.trainer.optimizer.load_state_dict(best_optimizer_state)
+
+        improvement = best_fid - self.best_overall_fidelity
+        Log.lbfgs_done(loss_val, best_fid)  # Reuse L-BFGS logging
+
+        return improvement > 0, best_fid
+
     def _repair_crosstalk(self, restart_lr: float | None = None) -> int:
         """Look for anomalous cross-talk coefficients and reset them (bad diagonals also get new random static
         phases). Returns the number of ill elements found, 0 meaning that nothing was touched.
@@ -933,6 +1073,9 @@ class TrainingPipeline:
         None
         """
         scheduler_state = self.trainer.scheduler.state_dict() if self.trainer.scheduler is not None else None
+        # Save requires_grad state for all parameters to correctly restore optimizer param groups
+        param_requires_grad = {name: param.requires_grad for name, param in self.trainer.model.named_parameters()}
+
         checkpoint = {
             "epoch": epoch,
             "model_state": state_dict_to_cpu(self.trainer.model),
@@ -946,6 +1089,7 @@ class TrainingPipeline:
             "config": self.config,
             "hybrid_phase": self.hybrid_phase,
             "hybrid_switched": self.hybrid_switched,
+            "param_requires_grad": param_requires_grad,
         }
         if is_best:
             path = self._checkpoint_path / "checkpoint_best.pkl"
@@ -975,7 +1119,27 @@ class TrainingPipeline:
             checkpoint = pickle.load(f)
 
         self.trainer.model.load_state_dict(checkpoint["model_state"])
-        self.trainer.optimizer.load_state_dict(checkpoint["optimizer_state"])
+
+        # Restore requires_grad state for all parameters
+        param_requires_grad = checkpoint.get("param_requires_grad", {})
+        for name, param in self.trainer.model.named_parameters():
+            if name in param_requires_grad:
+                param.requires_grad = param_requires_grad[name]
+
+        # Reinitialize optimizer with correct param groups before loading state
+        # Extract base LR from checkpoint's optimizer state (first param group's LR / multiplier)
+        ckpt_opt_state = checkpoint["optimizer_state"]
+        if ckpt_opt_state and 'param_groups' in ckpt_opt_state and ckpt_opt_state['param_groups']:
+            # Get base LR from first param group (static_phases has multiplier 1.0)
+            first_pg = ckpt_opt_state['param_groups'][0]
+            base_lr = first_pg.get('lr', self.config.initial_lr)
+            # Reinitialize with param groups (only for trainable parameters)
+            self.trainer.init_optimizer(base_lr, lr_multipliers=self.config.adam_lr_multipliers)
+        else:
+            # Fallback: single LR
+            self.trainer.init_optimizer(self.config.initial_lr)
+
+        self.trainer.optimizer.load_state_dict(ckpt_opt_state)
 
         # Handle scheduler (may be None in Phase 2)
         scheduler_state = checkpoint.get("scheduler_state")
