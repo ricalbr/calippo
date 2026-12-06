@@ -30,7 +30,7 @@ import pathlib
 import pickle
 import time
 from dataclasses import dataclass
-from typing import Callable, Optional
+from typing import Callable, Optional, Any
 import warnings
 
 import matplotlib.pyplot as plt
@@ -101,12 +101,8 @@ class TrainingConfig:
     seed: int = 42
     batch_size: int = 640
 
-    # Deterministic Hybrid Training (Phase 1: mini-batch Adam → Phase 2: full-batch Adam)
-    use_hybrid_training: bool = True
-    hybrid_switch_fidelity: float = 0.99      # Switch to full-batch at this fidelity
-    fixed_lr: float = 1e-3                    # Fixed LR after switch (no scheduler)
-    disable_xt_fix_after_switch: bool = True  # Disable periodic XT fixes in Phase 2
-    delay_curriculum_until: float = 0.9975     # Delay nl_factor/sigma unfreezing to this fidelity
+    # Mini-batch all the way (no hybrid full-batch switch)
+    use_hybrid_training: bool = False
 
     def __post_init__(self):
         if self.adam_lr_multipliers is None:
@@ -309,7 +305,7 @@ def lr_finder(
 
     # Restore the model/optimizer exactly as they were before the sweep.
     model.load_state_dict(initial_state)
-    model.M = model._compute_mixing_layer()
+    model.M = model._compute_mixing_layer()  # type: ignore[assignment]
     optimizer.load_state_dict(initial_optim)
 
     if plot_result:
@@ -396,22 +392,24 @@ class Trainer:
         self.init_optimizer(lr=1e-7)
 
     def init_optimizer(self, lr: float, use_fixed_lr: bool = False, lr_multipliers: dict[str, float] | None = None,
-                       eps: float | None = None):
+                       eps: float | None = None, weight_decay: float = 0.0):
         """Initialize optimizer with per-parameter-group learning rates.
 
         Args:
             lr: Base learning rate
-            use_fixed_lr: If True, use fixed LR without scheduler (for deterministic Phase 2).
-                         If False, use ReduceLROnPlateau scheduler (default Phase 1 behavior).
+            use_fixed_lr: If True, use fixed LR without scheduler.
+                         If False, use ReduceLROnPlateau scheduler.
             lr_multipliers: Dict mapping parameter names to LR multipliers (base_lr * multiplier).
                            If None, uses config.adam_lr_multipliers.
-            eps: Adam epsilon (for numerical stability at very low LR). If None, uses default 1e-8.
+            eps: AdamW epsilon (for numerical stability at very low LR). If None, uses default 1e-8.
+            weight_decay: Weight decay for AdamW (default 0.0 for no decay).
         """
         if lr_multipliers is None:
             lr_multipliers = self.config.adam_lr_multipliers
 
         # Build parameter groups based on parameter names
         param_groups = []
+        assert lr_multipliers is not None
         for name, param in self.model.named_parameters():
             if not param.requires_grad:
                 continue
@@ -422,13 +420,16 @@ class Trainer:
             raise ValueError("No trainable parameters found")
 
         try:
-            # Fused Adam: one kernel for all parameters instead of several per parameter (CUDA only).
+            # Fused AdamW: one kernel for all parameters instead of several per parameter (CUDA only).
             if self.model.device.type == "cuda":
-                self.optimizer = torch.optim.Adam(param_groups, fused=True, eps=eps if eps is not None else 1e-8)
+                self.optimizer = torch.optim.AdamW(param_groups, fused=True, eps=eps if eps is not None else 1e-8,
+                                                   weight_decay=weight_decay)
             else:
-                self.optimizer = torch.optim.Adam(param_groups, eps=eps if eps is not None else 1e-8)
+                self.optimizer = torch.optim.AdamW(param_groups, eps=eps if eps is not None else 1e-8,
+                                                   weight_decay=weight_decay)
         except (RuntimeError, ValueError):
-            self.optimizer = torch.optim.Adam(param_groups, eps=eps if eps is not None else 1e-8)
+            self.optimizer = torch.optim.AdamW(param_groups, eps=eps if eps is not None else 1e-8,
+                                               weight_decay=weight_decay)
         self.optimizer.state.clear()
 
         # Log the effective LRs per group
@@ -460,17 +461,7 @@ class Trainer:
         self.optimizer.step()
         apply_constraints(self.model)
 
-        loss_val = loss.item()
-
-        # Step scheduler if available (Phase 1), otherwise fixed LR (Phase 2)
-        if self.scheduler is not None:
-            self.scheduler.step(loss_val)
-            # Enforce minimum learning rate
-            min_lr = getattr(self.config, 'min_lr', 1e-6)
-            for pg in self.optimizer.param_groups:
-                if pg['lr'] < min_lr:
-                    pg['lr'] = min_lr
-        return loss_val
+        return loss.item()
 
     def evaluate(self, i_test, u_test) -> float:
         self.model.eval()
@@ -492,13 +483,6 @@ class TrainingPipeline:
         self._checkpoint_path = pathlib.Path(config.checkpoint_dir)
         self._checkpoint_path.mkdir(parents=True, exist_ok=True)
 
-        # L-BFGS state (single final phase)
-        self.in_lbfgs_phase = False
-
-        # Hybrid training state
-        self.hybrid_phase = 1  # 1 = mini-batch Adam, 2 = full-batch deterministic
-        self.hybrid_switched = False
-
     def run(self, train_data, test_data, resume_from: str | None = None):
 
         i_train, u_train = train_data
@@ -511,10 +495,10 @@ class TrainingPipeline:
         start_epoch = 0
         if resume_from:
             start_epoch = self._load_checkpoint(resume_from)
-            Log.resume(start_epoch, self.hybrid_phase)
+            Log.resume(start_epoch, 1)
 
-        # If not resuming or resuming in Phase 1, do linear init and LR find
-        if not resume_from or self.hybrid_phase == 1:
+        # If not resuming, do linear init and LR find
+        if not resume_from:
             linear_init_parameters(self.trainer.model, i_train, u_train)
 
             # Re-init and Find LR
@@ -530,25 +514,22 @@ class TrainingPipeline:
             opt_lr = 1.48e-3
             self.trainer.init_optimizer(opt_lr)
             Log.lr_found(opt_lr)
-
-        # Create appropriate DataLoader based on hybrid phase
-        if self.hybrid_phase == 2:
-            # Phase 2: full-batch, no shuffle
-            train_loader = DataLoader(i_train, u_train, batch_size=len(i_train), shuffle=False, device=i_train.device)
-            # Ensure optimizer uses fixed LR (no scheduler)
-            self.trainer.init_optimizer(self.config.fixed_lr, use_fixed_lr=True)
-            periodic_fix = not self.config.disable_xt_fix_after_switch
-            # Check current frozen state from model
-            nl_frozen = not self.trainer.model.nl_factor.requires_grad if self.trainer.model.non_linear else True
-            sigma_frozen = not self.trainer.model.sigma.requires_grad if self.trainer.model.unbalanced_beam_splitters else True
-            Log.info(f"Phase 2 resume: full-batch, fixed LR={self.config.fixed_lr:.2e}, periodic XT fix={periodic_fix}")
+            self._opt_lr = opt_lr  # Store for escape logic
         else:
-            # Phase 1: mini-batch with shuffle
-            batch_size = self.config.batch_size or len(i_train)
-            train_loader = DataLoader(i_train, u_train, batch_size=batch_size, shuffle=True, device=i_train.device)
-            periodic_fix = True
-            nl_frozen = True
-            sigma_frozen = True
+            # Extract base LR from checkpoint for escape logic
+            ckpt = torch.load(resume_from, map_location='cpu')
+            ckpt_opt_state = ckpt.get("optimizer_state", {})
+            if ckpt_opt_state and 'param_groups' in ckpt_opt_state and ckpt_opt_state['param_groups']:
+                self._opt_lr = ckpt_opt_state['param_groups'][0].get('lr', self.config.initial_lr)
+            else:
+                self._opt_lr = self.config.initial_lr
+
+        # Always mini-batch with shuffle (no hybrid full-batch switch)
+        batch_size = self.config.batch_size or len(i_train)
+        train_loader = DataLoader(i_train, u_train, batch_size=batch_size, shuffle=True, device=i_train.device)
+        periodic_fix = True
+        nl_frozen = True
+        sigma_frozen = True
 
         best_loss = float('inf')
         epochs_no_improve = 0
@@ -585,6 +566,7 @@ class TrainingPipeline:
                 fid_train = self.trainer.evaluate(i_train, u_train)
                 fid_test = self.trainer.evaluate(i_test, u_test)
 
+                assert self.trainer.optimizer is not None
                 current_lr = self.trainer.optimizer.param_groups[0]['lr']
                 Log.epoch(TrainMetrics(
                     epoch=epoch,
@@ -603,6 +585,15 @@ class TrainingPipeline:
                 self.loss_history["epoch"].append(epoch)
                 self.loss_history["loss"].append(loss)
 
+                # Step scheduler on validation loss (not training batch loss)
+                if self.trainer.scheduler is not None:
+                    self.trainer.scheduler.step(loss)
+                    # Enforce minimum learning rate
+                    min_lr = getattr(self.config, 'min_lr', 1e-6)
+                    for pg in self.trainer.optimizer.param_groups:
+                        if pg['lr'] < min_lr:
+                            pg['lr'] = min_lr
+
                  # Check target fidelity
                 if fid_test >= self.config.target_fidelity:
                     Log.target_reached(self.config.target_fidelity, epoch, fid_test)
@@ -614,18 +605,20 @@ class TrainingPipeline:
                     self.best_overall_fidelity = fid_test
                     self.best_weights = state_dict_to_cpu(self.trainer.model)
 
-                # Curriculum learning: non-linear factor (delayed in hybrid mode)
-                nl_threshold = self.config.delay_curriculum_until if (self.config.use_hybrid_training and self.hybrid_phase == 2) else 0.99
-                if self.trainer.model.non_linear and fid_test > nl_threshold and nl_frozen:
-                    Log.curriculum("non-linear factors", nl_threshold)
+                # Curriculum learning: unfreeze non-linear factor at high fidelity
+                if self.trainer.model.non_linear and fid_test > 0.99 and nl_frozen:
+                    Log.curriculum("non-linear factors (unfreeze)", 0.99)
                     self.trainer.model.nl_factor.requires_grad = True
+                    assert self.trainer.optimizer is not None
+                    self.trainer.init_optimizer(self.trainer.optimizer.param_groups[0]['lr'])
                     nl_frozen = False
 
-                # Curriculum learning: unbalanced beam splitters (delayed in hybrid mode)
-                sigma_threshold = self.config.delay_curriculum_until if (self.config.use_hybrid_training and self.hybrid_phase == 2) else 0.98
-                if self.trainer.model.unbalanced_beam_splitters and fid_test > sigma_threshold and sigma_frozen:
-                    Log.curriculum("splitting ratios", sigma_threshold)
+                # Curriculum learning: unfreeze beam splitters at high fidelity
+                if self.trainer.model.unbalanced_beam_splitters and fid_test > 0.98 and sigma_frozen:
+                    Log.curriculum("splitting ratios (unfreeze)", 0.98)
                     self.trainer.model.sigma.requires_grad = True
+                    assert self.trainer.optimizer is not None
+                    self.trainer.init_optimizer(self.trainer.optimizer.param_groups[0]['lr'])
                     sigma_frozen = False
                     periodic_fix = False
 
@@ -633,57 +626,14 @@ class TrainingPipeline:
                 if epoch % self.config.checkpoint_interval == 0:
                     self._save_checkpoint(epoch)
 
-                # Hybrid Training: Phase 1 → Phase 2 Switch
-                if (self.config.use_hybrid_training
-                        and not self.hybrid_switched
-                        and fid_test >= self.config.hybrid_switch_fidelity
-                        and self.hybrid_phase == 1):
-                    Log.hybrid_switch(epoch, fid_test, self.config.hybrid_switch_fidelity)
-
-                    # 1. Switch to full-batch DataLoader (no shuffle, deterministic)
-                    train_loader = DataLoader(
-                        i_train, u_train,
-                        batch_size=len(i_train),
-                        shuffle=False,
-                        device=i_train.device
-                    )
-
-                    # 2. Reinitialize optimizer with fixed LR, no scheduler
-                    self.trainer.init_optimizer(self.config.fixed_lr, use_fixed_lr=True)
-                    Log.info(f"Switched to fixed LR: {self.config.fixed_lr:.2e} (no scheduler)")
-
-                    # 3. Disable periodic XT fixes in Phase 2
-                    if self.config.disable_xt_fix_after_switch:
-                        periodic_fix = False
-                        Log.info("Disabled periodic XT fixes")
-
-                    # 4. Re-freeze nl_factor and sigma if they were unfrozen (delay curriculum)
-                    if self.trainer.model.non_linear and not nl_frozen:
-                        self.trainer.model.nl_factor.requires_grad = False
-                        nl_frozen = True
-                        Log.info(f"Re-frozen nl_factor (delayed to {self.config.delay_curriculum_until})")
-
-                    if self.trainer.model.unbalanced_beam_splitters and not sigma_frozen:
-                        self.trainer.model.sigma.requires_grad = False
-                        sigma_frozen = True
-                        Log.info(f"Re-frozen sigma (delayed to {self.config.delay_curriculum_until})")
-
-                    # 5. Update hybrid state
-                    self.hybrid_phase = 2
-                    self.hybrid_switched = True
-
-                    # 6. Reset stagnation counter
-                    epochs_no_improve = 0
-                    best_loss = loss  # Reset best loss for new phase
-
                 # Final L-BFGS vs Adam Decay Comparison (only at end, near target fidelity)
                 # Trigger once when fidelity reaches comparison_trigger_fidelity and not done yet
-                # L-BFGS branch commented out - only run Adam Decay phase
                 if (self.config.compare_lbfgs_vs_adam_decay
                         and not getattr(self, '_final_comparison_done', False)
                         and fid_test >= self.config.comparison_trigger_fidelity):
-                    Log.info(f"Running final Adam Decay phase at fidelity {fid_test:.6f}")
+                    Log.info(f"Running final L-BFGS vs Adam Decay comparison at fidelity {fid_test:.6f}")
 
+                    assert self.trainer.optimizer is not None
                     # Save comparison base checkpoint (model + optimizer state)
                     comparison_base_state = {
                         'model_state': copy.deepcopy(self.trainer.model.state_dict()),
@@ -691,15 +641,53 @@ class TrainingPipeline:
                         'scheduler_state': copy.deepcopy(self.trainer.scheduler.state_dict()) if self.trainer.scheduler else None,
                     }
 
-                    # Branch B only: Adam Decay (full final optimization)
+                    # Branch A: L-BFGS (full-batch, for breaking 99.4% barrier)
+                    self.in_lbfgs_phase = True
+                    lbfgs_improved, lbfgs_fid = self._run_lbfgs_phase(i_train, u_train, i_test, u_test)
+                    lbfgs_model_state = copy.deepcopy(self.trainer.model.state_dict())
+                    lbfgs_optimizer_state = copy.deepcopy(self.trainer.optimizer.state_dict())
+                    self.in_lbfgs_phase = False
+
+                    # Restore comparison base
+                    self.trainer.model.load_state_dict(comparison_base_state['model_state'])
+                    self.trainer.model.M = self.trainer.model._compute_mixing_layer()  # type: ignore[assignment]
+                    self.trainer.optimizer.load_state_dict(comparison_base_state['optimizer_state'])
+                    if self.trainer.scheduler and comparison_base_state['scheduler_state']:
+                        self.trainer.scheduler.load_state_dict(comparison_base_state['scheduler_state'])
+
+                    # Branch B: Adam Decay (mini-batch, same as training)
                     adam_improved, adam_fid = self._run_adam_decay_phase(i_train, u_train, i_test, u_test)
                     adam_model_state = copy.deepcopy(self.trainer.model.state_dict())
                     adam_optimizer_state = copy.deepcopy(self.trainer.optimizer.state_dict())
 
-                    Log.info(f"Final Adam Decay fidelity: {adam_fid:.6f}")
-                    improved, new_fid = adam_improved, adam_fid
+                    # Pick winner by validation fidelity
+                    if adam_fid > lbfgs_fid:
+                        Log.info(f"Final Comparison: Adam Decay wins ({adam_fid:.6f} > {lbfgs_fid:.6f})")
+                        self.trainer.model.load_state_dict(adam_model_state)
+                        self.trainer.model.M = self.trainer.model._compute_mixing_layer()  # type: ignore[assignment]
+                        assert self.trainer.optimizer is not None
+                        self.trainer.optimizer.load_state_dict(adam_optimizer_state)
+                        improved, new_fid = adam_improved, adam_fid
+                    else:
+                        Log.info(f"Final Comparison: L-BFGS wins ({lbfgs_fid:.6f} >= {adam_fid:.6f})")
+                        self.trainer.model.load_state_dict(lbfgs_model_state)
+                        self.trainer.model.M = self.trainer.model._compute_mixing_layer()  # type: ignore[assignment]
+                        assert self.trainer.optimizer is not None
+                        self.trainer.optimizer.load_state_dict(lbfgs_optimizer_state)
+                        improved, new_fid = lbfgs_improved, lbfgs_fid
 
                     self._final_comparison_done = True
+
+                    # After comparison, reinitialize optimizer with original training LR for continued training
+                    # (don't keep winner's optimizer state which may have low LR like Adam Decay)
+                    self.trainer.init_optimizer(self._opt_lr)
+                    # Restore scheduler for continued training
+                    assert self.trainer.optimizer is not None
+                    self.trainer.scheduler = torch.optim.lr_scheduler.ReduceLROnPlateau(
+                        self.trainer.optimizer,
+                        factor=self.config.lr_scheduler_factor,
+                        patience=self.config.lr_scheduler_patience
+                    )
 
                     if improved:
                         Log.info(f"Final comparison improved fidelity: {new_fid:.6f}")
@@ -707,11 +695,6 @@ class TrainingPipeline:
                         if new_fid > self.best_overall_fidelity:
                             self.best_overall_fidelity = new_fid
                             self.best_weights = state_dict_to_cpu(self.trainer.model)
-
-                    # Restore best model state from Adam decay
-                    self.trainer.model.load_state_dict(adam_model_state)
-                    self.trainer.model.M = self.trainer.model._compute_mixing_layer()
-                    self.trainer.optimizer.load_state_dict(adam_optimizer_state)
 
                 # Overfitting detection: stop if val fid drops while train fid rises
                 if hasattr(self, '_prev_fid_test') and hasattr(self, '_prev_fid_train'):
@@ -721,25 +704,25 @@ class TrainingPipeline:
                             Log.warn(f"Overfitting detected: val fidelity dropped {self._overfit_counter} checks while train fidelity rose. Restoring best weights.")
                             if self.best_weights is not None:
                                 self.trainer.model.load_state_dict(self.best_weights)
-                                self.trainer.model.M = self.trainer.model._compute_mixing_layer()
+                                self.trainer.model.M = self.trainer.model._compute_mixing_layer()  # type: ignore[assignment]
                             break
                     else:
                         self._overfit_counter = 0
                 self._prev_fid_test = fid_test
                 self._prev_fid_train = fid_train
 
-            # Escape Logic (Phase 1 only - Phase 2 is deterministic full-batch, no escape needed)
-            if self.hybrid_phase == 1 and epochs_no_improve >= self.config.escape_patience:
+            # Escape Logic (always mini-batch)
+            if epochs_no_improve >= self.config.escape_patience:
                 if escape_attempts >= self.config.max_escape_attempts:
                     Log.max_escapes()
                     break
 
-                # # Check cross-talk matrix
-                # n_ill = self._repair_crosstalk(restart_lr=opt_lr)
-                # if n_ill:
-                #     escape_attempts += 1
-                #     epochs_no_improve = 0
-                #     Log.xt_fix(f"escape {escape_attempts}/{self.config.max_escape_attempts}", n_ill)
+                # Check cross-talk matrix and repair anomalies, restart from stored optimal LR
+                n_ill = self._repair_crosstalk(restart_lr=self._opt_lr)
+                if n_ill:
+                    escape_attempts += 1
+                    epochs_no_improve = 0
+                    Log.xt_fix(f"escape {escape_attempts}/{self.config.max_escape_attempts}", n_ill)
                 else:
                     Log.no_anomalies()
                     break
@@ -747,10 +730,11 @@ class TrainingPipeline:
         # Return final result if max_epochs reached - restore best weights first
         if self.best_weights is not None:
             self.trainer.model.load_state_dict(self.best_weights)
-            self.trainer.model.M = self.trainer.model._compute_mixing_layer()
+            self.trainer.model.M = self.trainer.model._compute_mixing_layer()  # type: ignore[assignment]
         fid_train = self.trainer.evaluate(i_train, u_train)
         fid_test = self.trainer.evaluate(i_test, u_test)
-        return False, epoch, fid_test
+        final_epoch = epoch if 'epoch' in locals() else 0
+        return False, final_epoch, fid_test
 
     def _get_lbfgs_params(self, model):
         """Collect all trainable parameters for L-BFGS as a flat list.
@@ -820,6 +804,7 @@ class TrainingPipeline:
             print("  No trainable parameters for L-BFGS")
             return False, self.trainer.evaluate(i_test, u_test)
 
+        assert self.trainer.optimizer is not None
         # 2. Save Adam state and model state for potential rollback
         adam_state = copy.deepcopy(self.trainer.optimizer.state_dict())
         model_state = copy.deepcopy(model.state_dict())
@@ -899,22 +884,20 @@ class TrainingPipeline:
 
         # 6. Restore best model state
         model.load_state_dict(best_model_state)
-        model.M = model._compute_mixing_layer()
+        model.M = model._compute_mixing_layer()  # type: ignore[assignment]
 
-        # 7. Restore Adam optimizer with fresh state (curvature changed)
-        # In Phase 2, use fixed LR; in Phase 1, use current LR with scheduler
-        if self.hybrid_phase == 2:
-            self.trainer.init_optimizer(self.config.fixed_lr, use_fixed_lr=True)
-        else:
-            self.trainer.init_optimizer(self.trainer.optimizer.param_groups[0]['lr'])
+        # 7. Restore AdamW optimizer with fresh state (curvature changed)
+        # Use current LR with scheduler (mini-batch)
+        assert self.trainer.optimizer is not None
+        self.trainer.init_optimizer(self.trainer.optimizer.param_groups[0]['lr'])
 
         improvement = best_fid - self.best_overall_fidelity
-        Log.lbfgs_done(loss.item(), best_fid)
+        Log.lbfgs_done(loss.item(), best_fid)  # type: ignore[possibly-unbound]
 
         return improvement > 0, best_fid
 
     def _run_adam_decay_phase(self, i_train, u_train, i_test, u_test) -> tuple[bool, float]:
-        """Execute Adam with decay phase on full batch for comparison with L-BFGS.
+        """Execute AdamW with decay phase (mini-batch, same as training).
 
         Uses small LR, decays toward min_lr, with eps ~ 1e-10.
         Returns (improved, best_fidelity).
@@ -922,21 +905,23 @@ class TrainingPipeline:
         model = self.trainer.model
         config = self.config
 
-        print(f"  Adam Decay Phase starting (budget: {config.adam_decay_steps} steps)...")
+        print(f"  AdamW Decay Phase starting (budget: {config.adam_decay_steps} steps, mini-batch)...")
 
         # 1. Save current model state for potential rollback
         model_state = copy.deepcopy(model.state_dict())
 
-        # 2. Create full-batch DataLoader (no shuffle, deterministic)
-        train_loader = DataLoader(i_train, u_train, batch_size=len(i_train), shuffle=False, device=i_train.device)
+        # 2. Create mini-batch DataLoader (shuffle, same as training)
+        train_loader = DataLoader(i_train, u_train, batch_size=config.batch_size, shuffle=True, device=i_train.device)
 
-        # 3. Initialize Adam with decay parameters and per-group LRs
+        # 3. Initialize AdamW with decay parameters and per-group LRs
         self.trainer.init_optimizer(
             lr=config.adam_decay_lr,
             use_fixed_lr=False,  # Use scheduler for decay
             lr_multipliers=config.adam_lr_multipliers,
             eps=config.adam_decay_eps,
+            weight_decay=1e-4,  # Light weight decay for regularization
         )
+        assert self.trainer.optimizer is not None
         # Override scheduler with more aggressive decay settings
         self.trainer.scheduler = torch.optim.lr_scheduler.ReduceLROnPlateau(
             self.trainer.optimizer,
@@ -952,9 +937,11 @@ class TrainingPipeline:
         best_model_state = copy.deepcopy(model.state_dict())
         best_optimizer_state = copy.deepcopy(self.trainer.optimizer.state_dict())
         epochs_no_improve = 0
+        loss_val = 0.0
 
         for step in range(config.adam_decay_steps):
             model.train()
+            assert self.trainer.optimizer is not None
             self.trainer.optimizer.zero_grad()
 
             i_batch, u_batch = next(train_loader)
@@ -971,12 +958,15 @@ class TrainingPipeline:
             if (step + 1) % config.check_interval == 0:
                 fid_test = self.trainer.evaluate(i_test, u_test)
                 fid_train = self.trainer.evaluate(i_train, u_train)
+                assert self.trainer.optimizer is not None
                 current_lr = self.trainer.optimizer.param_groups[0]['lr']
                 Log.lbfgs_iter(step + 1, fid_train, fid_test, loss_val)  # Reuse L-BFGS logging
 
                 # Step scheduler on validation loss
+                assert self.trainer.scheduler is not None
                 self.trainer.scheduler.step(loss_val)
                 # Enforce minimum LR
+                assert self.trainer.optimizer is not None
                 for pg in self.trainer.optimizer.param_groups:
                     if pg['lr'] < config.adam_decay_min_lr:
                         pg['lr'] = config.adam_decay_min_lr
@@ -998,13 +988,14 @@ class TrainingPipeline:
 
         # 5. Restore best model state
         model.load_state_dict(best_model_state)
-        model.M = model._compute_mixing_layer()
+        model.M = model._compute_mixing_layer()  # type: ignore[assignment]
 
         # 6. Restore best optimizer state
+        assert self.trainer.optimizer is not None
         self.trainer.optimizer.load_state_dict(best_optimizer_state)
 
         improvement = best_fid - self.best_overall_fidelity
-        Log.lbfgs_done(loss_val, best_fid)  # Reuse L-BFGS logging
+        Log.lbfgs_done(loss_val, best_fid)
 
         return improvement > 0, best_fid
 
@@ -1021,11 +1012,8 @@ class TrainingPipeline:
         if n_ill:
             CrosstalkManager.reset_anomalies(model, bad_diag, bad_off, mean_diag)
             if restart_lr is not None:
-                # In Phase 2, use fixed LR; in Phase 1, use restart_lr with scheduler
-                if self.hybrid_phase == 2:
-                    self.trainer.init_optimizer(self.config.fixed_lr, use_fixed_lr=True)
-                else:
-                    self.trainer.init_optimizer(restart_lr)
+                # Always mini-batch: use restart_lr with scheduler
+                self.trainer.init_optimizer(restart_lr)
         return n_ill
 
     def _set_seeds(self, seed: int):
@@ -1076,6 +1064,7 @@ class TrainingPipeline:
         # Save requires_grad state for all parameters to correctly restore optimizer param groups
         param_requires_grad = {name: param.requires_grad for name, param in self.trainer.model.named_parameters()}
 
+        assert self.trainer.optimizer is not None
         checkpoint = {
             "epoch": epoch,
             "model_state": state_dict_to_cpu(self.trainer.model),
@@ -1087,8 +1076,6 @@ class TrainingPipeline:
             "eval_history": self.eval_history,
             "xtalk_history": self.xtalk_history,
             "config": self.config,
-            "hybrid_phase": self.hybrid_phase,
-            "hybrid_switched": self.hybrid_switched,
             "param_requires_grad": param_requires_grad,
         }
         if is_best:
@@ -1139,6 +1126,7 @@ class TrainingPipeline:
             # Fallback: single LR
             self.trainer.init_optimizer(self.config.initial_lr)
 
+        assert self.trainer.optimizer is not None
         self.trainer.optimizer.load_state_dict(ckpt_opt_state)
 
         # Handle scheduler (may be None in Phase 2)
@@ -1152,12 +1140,8 @@ class TrainingPipeline:
         self.eval_history = checkpoint["eval_history"]
         self.xtalk_history = checkpoint.get("xtalk_history", {"epoch": [], "n_ill": []})
 
-        # Restore hybrid training state
-        self.hybrid_phase = checkpoint.get("hybrid_phase", 1)
-        self.hybrid_switched = checkpoint.get("hybrid_switched", False)
-
         # Restore M matrix
-        self.trainer.model.M = self.trainer.model._compute_mixing_layer()
+        self.trainer.model.M = self.trainer.model._compute_mixing_layer()  # type: ignore[assignment]
         self.trainer.model._M_key = None
 
         return checkpoint["epoch"]
