@@ -209,7 +209,9 @@ def generate_synthetic_dataset(
         num_samples = int(total_params * samples_per_param)
         # Round up to nearest 1000
         num_samples = ((num_samples + 999) // 1000) * 1000
-    Log.info(f"N={n_modes}: total trainable params = {total_params}, samples = {num_samples} ({samples_per_param}x rounded up to 1k)")
+    Log.info(
+        f"N={n_modes}: total trainable params = {total_params}, samples = {num_samples} ({samples_per_param}x rounded up to 1k)"
+    )
 
     current_ampl = math.sqrt(2 * torch.pi / xtalk_ampl)
 

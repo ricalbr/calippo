@@ -73,9 +73,8 @@ class TrainingConfig:
     # static_phases: 1.0 (base), xtalk: 0.1, nl_factor: 0.01, sigma: 0.5
     adam_lr_multipliers: Optional[dict[str, float]] = None  # Set in __post_init__
 
-
     # Overfitting detection
-    overfit_patience: int = 5                # Stop if val fid drops this many checks while train fid rises
+    overfit_patience: int = 5  # Stop if val fid drops this many checks while train fid rises
 
     # Checkpointing
     checkpoint_interval: int = 5000
@@ -83,7 +82,7 @@ class TrainingConfig:
 
     # Reproducibility
     seed: int = 42
-    batch_size: int | None =  None
+    batch_size: int | None = None
 
     # Mini-batch all the way (no hybrid full-batch switch)
     use_hybrid_training: bool = False
@@ -456,8 +455,14 @@ class Trainer:
 
         self.init_optimizer(lr=1e-7)
 
-    def init_optimizer(self, lr: float, use_fixed_lr: bool = False, lr_multipliers: dict[str, float] | None = None,
-                       eps: float | None = None, weight_decay: float = 0.0):
+    def init_optimizer(
+        self,
+        lr: float,
+        use_fixed_lr: bool = False,
+        lr_multipliers: dict[str, float] | None = None,
+        eps: float | None = None,
+        weight_decay: float = 0.0,
+    ):
         """Initialize optimizer with per-parameter-group learning rates.
 
         Args:
@@ -487,11 +492,17 @@ class Trainer:
         try:
             # Fused AdamW: one kernel for all parameters instead of several per parameter (CUDA only).
             if self.model.device.type == "cuda":
-                self.optimizer = torch.optim.AdamW(param_groups, fused=True, eps=eps if eps is not None else 1e-8, weight_decay=weight_decay)
+                self.optimizer = torch.optim.AdamW(
+                    param_groups, fused=True, eps=eps if eps is not None else 1e-8, weight_decay=weight_decay
+                )
             else:
-                self.optimizer = torch.optim.AdamW(param_groups, eps=eps if eps is not None else 1e-8, weight_decay=weight_decay)
+                self.optimizer = torch.optim.AdamW(
+                    param_groups, eps=eps if eps is not None else 1e-8, weight_decay=weight_decay
+                )
         except (RuntimeError, ValueError):
-            self.optimizer = torch.optim.AdamW(param_groups, eps=eps if eps is not None else 1e-8, weight_decay=weight_decay)
+            self.optimizer = torch.optim.AdamW(
+                param_groups, eps=eps if eps is not None else 1e-8, weight_decay=weight_decay
+            )
         self.optimizer.state.clear()
 
         # Log the effective LRs per group (if verbose)
@@ -591,7 +602,7 @@ class TrainingPipeline:
             linear_init_parameters(self.trainer.model, i_train, u_train)
 
             # Re-init and Find LR
-            reinitialize_model_parameters(self.trainer.model, self.config.current_2pi) # TODO: improve here
+            reinitialize_model_parameters(self.trainer.model, self.config.current_2pi)  # TODO: improve here
 
             # Compute batch size first (needed for LR scaling)
             batch_size = self._resolve_batch_size(self.config.batch_size, self.trainer.model.n_modes, len(i_train))
@@ -658,14 +669,16 @@ class TrainingPipeline:
 
                 assert self.trainer.optimizer is not None
                 current_lr = self.trainer.optimizer.param_groups[0]['lr']
-                Log.epoch(TrainMetrics(
-                    epoch=epoch,
-                    lr=current_lr,
-                    train_fid=fid_train,
-                    test_fid=fid_test,
-                    loss=loss,
-                    time_per_epoch_ms=elapsed_time * 1000 / self.config.check_interval,
-                ))
+                Log.epoch(
+                    TrainMetrics(
+                        epoch=epoch,
+                        lr=current_lr,
+                        train_fid=fid_train,
+                        test_fid=fid_test,
+                        loss=loss,
+                        time_per_epoch_ms=elapsed_time * 1000 / self.config.check_interval,
+                    )
+                )
 
                 self.eval_history["epoch"].append(epoch)
                 self.eval_history["fid_train"].append(fid_train)
@@ -684,7 +697,7 @@ class TrainingPipeline:
                         if pg['lr'] < min_lr:
                             pg['lr'] = min_lr
 
-                 # Check target fidelity
+                # Check target fidelity
                 if fid_test >= self.config.target_fidelity:
                     Log.target_reached(self.config.target_fidelity, epoch, fid_test)
                     self._save_checkpoint(epoch, is_best=True)
@@ -718,10 +731,12 @@ class TrainingPipeline:
 
                 # Overfitting detection: stop if val fid drops while train fid rises
                 if hasattr(self, '_prev_fid_test') and hasattr(self, '_prev_fid_train'):
-                    if (fid_test < self._prev_fid_test - 1e-6 and fid_train > self._prev_fid_train + 1e-6):
+                    if fid_test < self._prev_fid_test - 1e-6 and fid_train > self._prev_fid_train + 1e-6:
                         self._overfit_counter = getattr(self, '_overfit_counter', 0) + 1
                         if self._overfit_counter >= self.config.overfit_patience:
-                            Log.warn(f"Overfitting detected: val fidelity dropped {self._overfit_counter} checks while train fidelity rose. Restoring best weights.")
+                            Log.warn(
+                                f"Overfitting detected: val fidelity dropped {self._overfit_counter} checks while train fidelity rose. Restoring best weights."
+                            )
                             if self.best_weights is not None:
                                 self.trainer.model.load_state_dict(self.best_weights)
                                 self.trainer.model.M = self.trainer.model._compute_mixing_layer()  # type: ignore[assignment]
@@ -786,6 +801,7 @@ class TrainingPipeline:
         None
         """
         import random
+
         random.seed(seed)
         torch.manual_seed(seed)
         np.random.seed(seed)
@@ -1016,11 +1032,18 @@ def load_data(
         (currents[n_train:].to(device), u_exp[n_train:].to(device)),
     )
 
+
 class DataLoader:
     """Infinite iterator over minibatches; each epoch consumes every sample."""
-    def __init__(self, currents: torch.Tensor, targets: torch.Tensor,
-                 batch_size: int, shuffle: bool = True,
-                 device: torch.device | None = None):
+
+    def __init__(
+        self,
+        currents: torch.Tensor,
+        targets: torch.Tensor,
+        batch_size: int,
+        shuffle: bool = True,
+        device: torch.device | None = None,
+    ):
         if batch_size <= 0:
             raise ValueError("batch_size must be positive")
         if len(currents) != len(targets):
@@ -1052,12 +1075,13 @@ class DataLoader:
             self._start_epoch()
 
         end = min(self.position + self.batch_size, self.n_samples)
-        idx = self.indices[self.position:end]
+        idx = self.indices[self.position : end]
         self.position = end
         return self.currents[idx], self.targets[idx]
 
     def __len__(self):
         return (self.n_samples + self.batch_size - 1) // self.batch_size
+
 
 if __name__ == "__main__":
     from calippo.models import Bell, Clements
@@ -1074,7 +1098,7 @@ if __name__ == "__main__":
 
     n_modes = 12
     arch = "bell"
-    datapath = data_dir / f"{arch.upper()}{n_modes}"/"dataset.pkl"
+    datapath = data_dir / f"{arch.upper()}{n_modes}" / "dataset.pkl"
     # datapath = data_dir / f"{arch}_{n_modes}modes_random_data.pkl"
     # datapath = data_dir / "20261117_PIC6810.pkl"
 
