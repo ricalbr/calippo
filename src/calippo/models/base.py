@@ -119,27 +119,16 @@ class Mesh(ClementsDecompositionMixin, torch.nn.Module, ABC):
         # Move all the parameters and buffers to the selected device
         self.to(get_device(device))  # moves parameters and every registered buffer (masks, M, lookup tables)
 
-        # Output
-        on = lambda flag: "Enabled" if flag else "Disabled"
-        rows = [
-            ("  Modes", self.n_modes),
-            ("  Phases", f"{self.n_phases} tunable, {self.n_used_phases} used"),
-            ("  Calibration", self.calibration_file or "none"),
-            ("  Unbalanced BS", on(self.unbalanced_beam_splitters)),
-            ("  Non-linear", on(self.non_linear)),
-            ("  Device", f"{self.device}"),
-            ("  Dtype", f"{self.dtype} / {self.cdtype}"),
-        ]
-        width = max(len(label) for label, _ in rows)
-        print(" PROCESSOR MODEL SUMMARY ".center(40, "-"))
-        for label, value in rows:
-            print(f"{label:<{width}} : {value}")
-        print()
-
     @property
     def device(self) -> torch.device:
         """Device on which the mesh parameters and buffers currently live."""
         return self.static_phases_mask.device
+
+    @property
+    @abstractmethod
+    def architecture(self) -> str:
+        """Architecture name (e.g., 'bell', 'clements')."""
+        pass
 
     @abstractmethod
     def _generate_xtalk_sign(self) -> torch.Tensor:
@@ -385,6 +374,7 @@ class Mesh(ClementsDecompositionMixin, torch.nn.Module, ABC):
             raise ValueError(f"Dimension mismatch: expected {self.n_phases} elements, found {phases.shape[-1]}.")
 
         is_1d = phases.ndim == 1
+
         phases = phases.to(device=self.device, dtype=self.dtype)
         if is_1d:
             phases = phases.unsqueeze(0)
@@ -393,6 +383,67 @@ class Mesh(ClementsDecompositionMixin, torch.nn.Module, ABC):
 
         U = self._propagate(phases).contiguous()
         return U.squeeze(0) if is_1d else U
+
+    @staticmethod
+    @torch.no_grad()
+    # def minimize_currents(target_diff, xtalk, max_iter=20, n_bisect=30, rtol=1e-3):
+    #     """
+    #     For every column b of target_diff (n, B) find the integer vector k_b such that
+    #
+    #         I2_b = inv(xtalk) @ (target_diff_b + 2*pi*k_b)  >=  0
+    #
+    #     has the smallest max(I2_b) (L_inf norm of the squared currents) that the search finds.
+    #
+    #     Each column is bisected on its own upper bound `num`. For a given `num`, k_b is
+    #     built by a fixed-point repair: shift the target by +2*pi where I2 < 0 and by
+    #     -2*pi where I2 > num. Every trial restarts from the best feasible solution found
+    #     so far, and only the columns that still violate something are recomputed.
+    #     A trial is abandoned as soon as an entry cannot be brought back into [0, num]
+    #     by its own 2*pi shift (the repair would only oscillate).
+    #
+    #     Returns I2 with shape (n, B).
+    #     """
+    #     two_pi = 2 * torch.pi
+    #     dtype = target_diff.dtype
+    #     atol = 1e3 * torch.finfo(dtype).eps  # round-off tolerance on the bounds (avoids spurious 2*pi jumps at I2 ~ -1e-16)
+    #
+    #     # xtalk is fixed, so invert once and reuse for every solve
+    #     xtalk_inv = torch.linalg.inv(xtalk)
+    #     step = (two_pi * xtalk_inv.diagonal()).unsqueeze(1)  # change of I2[j] caused by its own +2*pi shift
+    #
+    #     best_target = target_diff.clone()
+    #     best_I2 = xtalk_inv @ target_diff
+    #     lo = torch.zeros(target_diff.shape[1], dtype=dtype, device=target_diff.device)
+    #     hi = torch.full_like(lo, torch.inf)
+    #
+    #     for it in range(n_bisect + 1):
+    #         # first pass: hi = inf -> num = inf, i.e. only the I2 >= 0 constraint (feasible start and first hi)
+    #         num = 0.5 * (lo + hi)
+    #         target, I2 = best_target.clone(), best_I2.clone()
+    #
+    #         for _ in range(max_iter):
+    #             below = I2 < -atol
+    #             above = I2 > num + atol  # num has shape (B,): broadcast along the rows
+    #             stuck = (below & (I2 + step > num + atol)) | (above & (I2 - step < -atol))
+    #             active = (below | above).any(dim=0) & ~stuck.any(dim=0)
+    #             if not active.any():
+    #                 break
+    #             target = target + two_pi * (below.to(dtype) - above.to(dtype))
+    #             I2[:, active] = xtalk_inv @ target[:, active]
+    #
+    #         feasible = ~((I2 < -atol) | (I2 > num + atol)).any(dim=0)
+    #         if it == 0 and not feasible.all():
+    #             raise RuntimeError("No feasible solution found: increase max_iter")
+    #
+    #         best_target = torch.where(feasible, target, best_target)
+    #         best_I2 = torch.where(feasible, I2, best_I2)
+    #         hi = torch.where(feasible, I2.amax(dim=0), hi)  # the true max can be below num
+    #         lo = torch.where(feasible, lo, num)
+    #
+    #         if (hi - lo <= rtol * hi).all():
+    #             break
+    #
+    #     return best_I2.clamp_(min=0)
 
     @staticmethod
     @torch.no_grad()

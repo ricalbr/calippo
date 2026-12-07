@@ -205,6 +205,10 @@ class Bell(Mesh):
     def n_mixing_layers(self) -> int:
         return self.n_modes + 1  # Number of mixing layers (EXCLUDING the phase blocks)
 
+    @property
+    def architecture(self) -> str:
+        return "bell"
+
     def _build_mixing_structure(self) -> None:
         """
         Precompute constant lookup buffers used by ``_compute_mixing_layer`` and
@@ -323,8 +327,8 @@ if __name__ == "__main__":
     processor = None
 
     try:
-        n = 24
-        batch_size = 1000
+        n = 12
+        batch_size = 10000
         dtype = torch.float32
         plot = True
         cal_file = (
