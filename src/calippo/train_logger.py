@@ -1,0 +1,384 @@
+"""
+Professional logging utilities for calippo training pipeline.
+Clean, colorful output with structured formatting.
+"""
+
+import sys
+from dataclasses import dataclass
+import torch
+
+
+@dataclass
+class TrainMetrics:
+    """Container for training metrics at evaluation checkpoints."""
+    epoch: int
+    lr: float
+    train_fid: float
+    test_fid: float
+    loss: float
+    time_per_epoch_ms: float
+
+
+# ─── ANSI Color Codes ───
+class _C:
+    """ANSI color codes for terminal output."""
+    RESET = "\033[0m"
+    BOLD = "\033[1m"
+    DIM = "\033[2m"
+
+    # Foreground colors
+    RED = "\033[31m"
+    GREEN = "\033[32m"
+    YELLOW = "\033[33m"
+    BLUE = "\033[34m"
+    MAGENTA = "\033[35m"
+    CYAN = "\033[36m"
+    WHITE = "\033[37m"
+    GRAY = "\033[90m"
+
+    # Bright variants
+    BRIGHT_RED = "\033[91m"
+    BRIGHT_GREEN = "\033[92m"
+    BRIGHT_YELLOW = "\033[93m"
+    BRIGHT_BLUE = "\033[94m"
+    BRIGHT_MAGENTA = "\033[95m"
+    BRIGHT_CYAN = "\033[96m"
+
+    _no_color: bool = False
+
+    @classmethod
+    def enabled(cls) -> bool:
+        """Check if colors should be used (TTY + not disabled)."""
+        return sys.stdout.isatty() and not cls._no_color
+
+    @classmethod
+    def disable(cls) -> None:
+        cls._no_color = True
+
+    @classmethod
+    def enable(cls) -> None:
+        cls._no_color = False
+
+
+def _color(text: str, *codes: str) -> str:
+    """Apply ANSI color codes if enabled."""
+    if not _C.enabled():
+        return text
+    return "".join(codes) + text + _C.RESET
+
+
+# ─── Tag Presets ───
+# Max tag length for alignment after ]
+_MAX_TAG_LEN = 7  # XT-FIX is 6, ERROR is 5, so 7 covers all
+
+def _make_tag(name: str, color: str) -> str:
+    """Create a tag (no padding, just [NAME])."""
+    return _color(f"[{name}]", color, _C.BOLD)
+
+def _tag_with_pad(tag: str) -> str:
+    """Add padding after tag for horizontal alignment."""
+    # Calculate visible length of tag (strip ANSI codes)
+    import re
+    visible = re.sub(r'\033\[[0-9;]*m', '', tag)
+    pad = _MAX_TAG_LEN - len(visible) + 2  # +2 for brackets
+    return tag + " " * pad
+
+TAG_INFO = _make_tag("INFO", _C.BLUE)
+TAG_OK = _make_tag("OK", _C.GREEN)
+TAG_WARN = _make_tag("WARN", _C.YELLOW)
+TAG_ERROR = _make_tag("ERROR", _C.RED)
+TAG_XT = _make_tag("XT-FIX", _C.MAGENTA)
+TAG_CURR = _make_tag("CURR", _C.CYAN)
+TAG_LBFGS = _make_tag("LBFGS", _C.BRIGHT_MAGENTA)
+TAG_CKPT = _make_tag("CKPT", _C.BRIGHT_BLUE)
+TAG_ESCAPE = _make_tag("ESCAPE", _C.BRIGHT_RED)
+TAG_TARGET = _make_tag("TARGET", _C.BRIGHT_GREEN)
+TAG_LR = _make_tag("LR", _C.BRIGHT_YELLOW)
+TAG_MODEL = _make_tag("MODEL", _C.BRIGHT_CYAN)
+TAG_DATA = _make_tag("DATA", _C.BRIGHT_CYAN)
+
+
+class Log:
+    """Professional, colorful logging for training pipeline."""
+
+    # Global verbosity flags
+    VERBOSE_LBFGS = False
+    COLOR_ENABLED = True  # Can be disabled globally
+
+    # ─── Epoch Line (main training output) ───
+    @staticmethod
+    def epoch(m: TrainMetrics) -> None:
+        """Clean one-liner epoch summary."""
+        # Color fidelity only above 99.5%
+        test_fid_str = f"{m.test_fid:.5f}"
+        train_fid_str = f"{m.train_fid:.5f}"
+
+        if _C.enabled():
+            # Highlight fidelity > 99.5% in green
+            if m.test_fid > 0.995:
+                test_fid_str = _color(test_fid_str, _C.BRIGHT_GREEN)
+            elif m.test_fid > 0.99:
+                test_fid_str = _color(test_fid_str, _C.GREEN)
+
+            if m.train_fid > 0.995:
+                train_fid_str = _color(train_fid_str, _C.BRIGHT_GREEN)
+            elif m.train_fid > 0.99:
+                train_fid_str = _color(train_fid_str, _C.GREEN)
+
+            epoch_str = _color(f"E{m.epoch:6d}", _C.BOLD)
+            lr_str = f"{m.lr:.2e}"  # No color for LR
+            loss_str = _color(f"{m.loss:.2e}", _C.DIM)
+            time_str = _color(f"{m.time_per_epoch_ms:.1f}ms", _C.DIM)
+        else:
+            epoch_str = f"E{m.epoch:6d}"
+            lr_str = f"{m.lr:.2e}"
+            loss_str = f"{m.loss:.2e}"
+            time_str = f"{m.time_per_epoch_ms:.1f}ms"
+
+        print(f"  {epoch_str}  lr={lr_str}  train={train_fid_str}  test={test_fid_str}  loss={loss_str}  {time_str}/epoch")
+
+    # ─── Standout Events (indented, tagged, colorful) ───
+
+    @staticmethod
+    def xt_fix(kind: str, n_ill: int) -> None:
+        """Cross-talk anomaly fix — stands out with magenta tag."""
+        kind_str = _color(kind, _C.BOLD) if _C.enabled() else kind
+        n_str = _color(str(n_ill), _C.BRIGHT_RED) if _C.enabled() else str(n_ill)
+        print(f"  {_tag_with_pad(TAG_XT)} {kind_str:>12} → {n_str} anomalous elements reset")
+
+    @staticmethod
+    def curriculum(component: str, threshold: float) -> None:
+        """Curriculum learning unfreeze event."""
+        comp_str = _color(component, _C.BOLD) if _C.enabled() else component
+        thresh_str = _color(f"{threshold:.3f}", _C.BRIGHT_CYAN) if _C.enabled() else f"{threshold:.3f}"
+        print(f"  {_tag_with_pad(TAG_CURR)} unfreezing {comp_str} (test fidelity > {thresh_str})")
+
+    @staticmethod
+    def lbfgs_phase(phase: int, total_phases: int, trigger: float) -> None:
+        """L-BFGS phase start."""
+        print(f"  {_tag_with_pad(TAG_LBFGS)} phase {phase}/{total_phases} triggered at fidelity ≥ {trigger:.3f}")
+
+    @staticmethod
+    def lbfgs_iter(iter_num: int, train_fid: float, test_fid: float, loss: float) -> None:
+        """L-BFGS iteration (verbose only)."""
+        if Log.VERBOSE_LBFGS:
+            iter_str = _color(f"{iter_num:3d}", _C.BOLD) if _C.enabled() else f"{iter_num:3d}"
+            train_str = _color(f"{train_fid:.6f}", _C.GREEN) if _C.enabled() else f"{train_fid:.6f}"
+            test_str = _color(f"{test_fid:.6f}", _C.BRIGHT_GREEN) if _C.enabled() else f"{test_fid:.6f}"
+            loss_str = _color(f"{loss:.2e}", _C.DIM) if _C.enabled() else f"{loss:.2e}"
+            print(f"    {_tag_with_pad(TAG_LBFGS)} iter {iter_str}: train={train_str}  test={test_str}  loss={loss_str}")
+
+    @staticmethod
+    def lbfgs_done(loss: float, test_fid: float) -> None:
+        """L-BFGS phase completion."""
+        loss_str = _color(f"{loss:.2e}", _C.DIM) if _C.enabled() else f"{loss:.2e}"
+        test_str = _color(f"{test_fid:.5f}", _C.BRIGHT_GREEN if test_fid > 0.99 else _C.GREEN) if _C.enabled() else f"{test_fid:.5f}"
+        print(f"  {_tag_with_pad(TAG_LBFGS)} done → loss={loss_str}  test={test_str}")
+
+    @staticmethod
+    def target_reached(target: float, epoch: int, test_fid: float) -> None:
+        """Target fidelity reached — big green success."""
+        target_str = _color(f"{target:.4f}", _C.BOLD) if _C.enabled() else f"{target:.4f}"
+        epoch_str = _color(str(epoch), _C.BOLD) if _C.enabled() else str(epoch)
+        test_str = _color(f"{test_fid:.5f}", _C.BRIGHT_GREEN) if _C.enabled() else f"{test_fid:.5f}"
+        print(f"  {_tag_with_pad(TAG_TARGET)} fidelity {target_str} reached at epoch {epoch_str} (test={test_str})")
+
+    @staticmethod
+    def start(current: int, total: int) -> None:
+        """Multi-start begin."""
+        curr_str = _color(str(current), _C.BOLD) if _C.enabled() else str(current)
+        total_str = _color(str(total), _C.BOLD) if _C.enabled() else str(total)
+        print(f"\n  {_tag_with_pad(TAG_INFO)} Start {curr_str}/{total_str}")
+
+    @staticmethod
+    def start_complete(start_idx: int, best_fid: float) -> None:
+        """Multi-start completion."""
+        idx_str = _color(str(start_idx), _C.BOLD) if _C.enabled() else str(start_idx)
+        fid_str = _color(f"{best_fid:.5f}", _C.BRIGHT_GREEN if best_fid > 0.99 else _C.GREEN) if _C.enabled() else f"{best_fid:.5f}"
+        print(f"  {_tag_with_pad(TAG_OK)} Start {idx_str} complete — best test fidelity: {fid_str}")
+
+    @staticmethod
+    def escape(attempt: int, max_attempts: int) -> None:
+        """Escape attempt from stagnation."""
+        att_str = _color(f"{attempt}/{max_attempts}", _C.BRIGHT_RED) if _C.enabled() else f"{attempt}/{max_attempts}"
+        print(f"  {_tag_with_pad(TAG_ESCAPE)} stagnation — attempt {att_str}")
+
+    @staticmethod
+    def max_escapes() -> None:
+        """Max escapes reached."""
+        print(f"  {_tag_with_pad(TAG_ESCAPE)} max attempts reached — ending start")
+
+    @staticmethod
+    def no_anomalies() -> None:
+        """No anomalies found during escape."""
+        print(f"  {_tag_with_pad(TAG_ESCAPE)} no anomalies found — ending start")
+
+    @staticmethod
+    def best_update(fid: float) -> None:
+        """New best fidelity achieved."""
+        fid_str = _color(f"{fid:.6f}", _C.BRIGHT_GREEN) if _C.enabled() else f"{fid:.6f}"
+        print(f"  {_tag_with_pad(TAG_OK)} new best fidelity: {fid_str}")
+
+    @staticmethod
+    def checkpoint(path: str) -> None:
+        """Checkpoint saved."""
+        # Show only filename for brevity
+        import pathlib
+        name = pathlib.Path(path).name
+        name_str = _color(name, _C.BRIGHT_BLUE) if _C.enabled() else name
+        print(f"  {_tag_with_pad(TAG_CKPT)} saved: {name_str}")
+
+    @staticmethod
+    def resume(epoch: int, phase: int) -> None:
+        """Resumed from checkpoint."""
+        epoch_str = _color(str(epoch), _C.BOLD) if _C.enabled() else str(epoch)
+        print(f"  {_tag_with_pad(TAG_INFO)} resumed from epoch {epoch_str} (phase {phase})")
+
+    @staticmethod
+    def lr_found(lr: float) -> None:
+        """LR finder result."""
+        lr_str = _color(f"{lr:.3e}", _C.BRIGHT_YELLOW, _C.BOLD) if _C.enabled() else f"{lr:.3e}"
+        print(f"  {_tag_with_pad(TAG_LR)} optimal LR = {lr_str}")
+
+    @staticmethod
+    def lr_change(old_lr: float, new_lr: float, reason: str = "") -> None:
+        """LR scheduler change."""
+        old_str = _color(f"{old_lr:.2e}", _C.DIM) if _C.enabled() else f"{old_lr:.2e}"
+        new_str = _color(f"{new_lr:.2e}", _C.BRIGHT_YELLOW, _C.BOLD) if _C.enabled() else f"{new_lr:.2e}"
+        reason_str = f" ({reason})" if reason else ""
+        print(f"  {_tag_with_pad(TAG_LR)} {old_str} → {new_str}{reason_str}")
+
+    # ─── Initialization Info ───
+
+    @staticmethod
+    def model_summary(
+        architecture: str,
+        n_modes: int,
+        n_phases: int,
+        n_used: int,
+        non_linear: bool,
+        unbalanced_beam_splitters: bool,
+        device: torch.device,
+        dtype: torch.dtype,
+    ) -> None:
+        """Model architecture summary in a box (no colors, bold only)."""
+        # Calculate total trainable params
+        xtalk_nz = n_modes * (n_modes - 1) * n_modes // 2  # approximate
+        nl_params = n_used if non_linear else 0
+        sigma_params = n_modes // 2 if unbalanced_beam_splitters else 0
+        total_params = n_used + xtalk_nz + nl_params + sigma_params
+
+        # Box drawing characters
+        tl, tr = "┌", "┐"
+        bl, br = "└", "┘"
+        h, v = "─", "│"
+
+        title = f" {architecture.upper()} PROCESSOR MODEL SUMMARY "
+        # Build content - minimal and informative
+        status_enabled = " (Enabled)"
+        status_disabled = " (Disabled)"
+        nl_status = status_enabled if non_linear else status_disabled
+        sigma_status = status_enabled if unbalanced_beam_splitters else status_disabled
+
+        # Fixed-width label and value columns for perfect alignment
+        label_w = 20
+        val_w = 8
+        content = [
+            f"  {_color('Modes'.ljust(label_w), _C.BOLD)}: {_color(str(n_modes).rjust(val_w), _C.BOLD)}",
+            f"  {_color('Phases'.ljust(label_w), _C.BOLD)}: {_color(f'{n_used}/{n_phases}'.rjust(val_w), _C.BOLD)}",
+            f"  {_color('Total Params'.ljust(label_w), _C.BOLD)}: {_color(str(total_params).rjust(val_w), _C.BOLD)}",
+            f"  {_color('Non-linear'.ljust(label_w), _C.BOLD)}: {_color(str(nl_params).rjust(val_w), _C.BOLD)}  {nl_status}",
+            f"  {_color('Sigma'.ljust(label_w), _C.BOLD)}: {_color(str(sigma_params).rjust(val_w), _C.BOLD)}  {sigma_status}",
+            f"  {_color('Device'.ljust(label_w))}: {str(device)}",
+            f"  {_color('Dtype'.ljust(label_w))}: {str(dtype)}",
+        ]
+
+        # Calculate width
+        def strip_ansi(s: str) -> str:
+            for code in [_C.RESET, _C.BOLD, _C.DIM]:
+                s = s.replace(code, "")
+            return s
+
+        max_len = max(len(strip_ansi(line)) for line in content)
+        max_len = max(max_len, len(title))
+        width = max_len + 2
+
+        # Top border
+        print(f"\n  {tl + h * (width + 2) + tr}")
+        # Title
+        title_padded = title.center(width)
+        print(f"  {v} {_color(title_padded, _C.BOLD)} {v}")
+        # Separator
+        print(f"  {v} {' ' * width} {v}")
+        # Content
+        for line in content:
+            visible = strip_ansi(line)
+            padding = width - len(visible)
+            print(f"  {v} {line}{' ' * padding} {v}")
+        # Bottom border
+        print(f"  {bl + h * (width + 2) + br}\n")
+
+    @staticmethod
+    def data_loaded(total: int, n_train: int, n_test: int, baseline: float, batch_size: int = 0) -> None:
+        """Dataset loaded info in tabular format (no graphic elements)."""
+        base_color = _C.YELLOW if baseline < 0.85 else _C.GREEN
+        fid_str = _color(f"{baseline:.4f}", base_color) if _C.enabled() else f"{baseline:.4f}"
+        print(f"  {_tag_with_pad(TAG_DATA)} train samples : {n_train}")
+        print(f"  {_tag_with_pad(TAG_DATA)} test samples  : {n_test}")
+        print(f"  {_tag_with_pad(TAG_DATA)} batch size    : {batch_size if batch_size > 0 else 'N/A'}")
+        print(f"  {_tag_with_pad(TAG_DATA)} baseline fid. : {fid_str}")
+
+    @staticmethod
+    def begin_training() -> None:
+        """Print training start header."""
+        print(f"\n  {_tag_with_pad(TAG_INFO)} Begin Training\n")
+
+    @staticmethod
+    def cal_export(path: str) -> None:
+        """Calibration exported."""
+        import pathlib
+        name = pathlib.Path(path).name
+        name_str = _color(name, _C.BRIGHT_BLUE) if _C.enabled() else name
+        print(f"  {_tag_with_pad(TAG_CKPT)} calibration exported: {name_str}")
+
+    @staticmethod
+    def cal_loaded(path: str) -> None:
+        """Calibration loaded."""
+        import pathlib
+        name = pathlib.Path(path).name
+        name_str = _color(name, _C.BRIGHT_BLUE) if _C.enabled() else name
+        print(f"  {_tag_with_pad(TAG_CKPT)} calibration loaded: {name_str}")
+
+    # ─── Generic ───
+
+    @staticmethod
+    def info(msg: str) -> None:
+        """Generic info message."""
+        print(f"  {_tag_with_pad(TAG_INFO)} {msg}")
+
+    @staticmethod
+    def warn(msg: str) -> None:
+        """Warning message."""
+        print(f"  {_tag_with_pad(TAG_WARN)} {msg}", file=sys.stderr)
+
+    @staticmethod
+    def error(msg: str) -> None:
+        """Error message."""
+        print(f"  {_tag_with_pad(TAG_ERROR)} {msg}", file=sys.stderr)
+
+    @staticmethod
+    def disable_color() -> None:
+        """Disable colored output globally."""
+        Log.COLOR_ENABLED = False
+        _C.disable()
+
+    @staticmethod
+    def enable_color() -> None:
+        """Enable colored output (if TTY)."""
+        Log.COLOR_ENABLED = True
+        _C.enable()
+
+
+# Convenience: disable colors on import if not TTY
+if not _C.enabled():
+    Log.disable_color()
