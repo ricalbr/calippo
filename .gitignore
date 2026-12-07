@@ -34,12 +34,17 @@ coverage.xml
 
 # Model weights and datasets
 *.pth
-data/synthetic_calibrations/**/*
-data/synthetic_data/**/*
+data/synthetic_calibrations/
+data/synthetic_datasets/
 src/**/*.npy
 src/**/*.npz
 src/**/*.pkl
 src/**/*.pickle
+
+# Training images
+src/**/*.png
+src/**/*.jpg
+src/**/*.svg
 
 # Editors and OS files
 .idea/
