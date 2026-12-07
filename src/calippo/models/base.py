@@ -21,7 +21,7 @@ from abc import ABC, abstractmethod
 
 import torch
 
-from calippo.models.decomposition import ClementsDecompositionMixin, _COMPLEX_OF
+from calippo.models.decomposition import _COMPLEX_OF, ClementsDecompositionMixin
 from calippo.tools import get_device
 from calippo.train_logger import Log
 

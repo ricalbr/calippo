@@ -29,9 +29,9 @@ import math
 import pathlib
 import pickle
 import time
-from dataclasses import dataclass
-from typing import Callable, Optional, Any
 import warnings
+from dataclasses import dataclass
+from typing import Any, Callable, Optional
 
 import matplotlib.pyplot as plt
 import numpy as np

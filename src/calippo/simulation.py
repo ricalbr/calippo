@@ -190,6 +190,7 @@ def generate_synthetic_dataset(
         torch.manual_seed(seed)
 
     import math
+
     from calippo.models import Bell, Clements
     from calippo.tools import amplitude_fidelity
 
