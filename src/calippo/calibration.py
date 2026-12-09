@@ -871,9 +871,27 @@ class TrainingPipeline:
 
             # Scale LR with batch size (linear scaling rule) using n_modes-adaptive base LR
             base_lr_finder = compute_base_lr_finder(self.trainer.model.n_modes)
-            opt_lr = compute_scaled_lr(base_lr_finder, batch_size, reference_batch=640)
+            init_lr = compute_scaled_lr(base_lr_finder, batch_size, reference_batch=640)
 
-            self.trainer.init_optimizer(opt_lr)
+            self.trainer.init_optimizer(init_lr)
+
+            # Run LR range test (classic Smith method) to find optimal LR
+            # Use first batch_size/4 elements of training data (no DataLoader needed)
+            lr_finder_batch = max(batch_size // 4, 32)
+            i_batch = i_train[:lr_finder_batch]
+            u_batch = u_train[:lr_finder_batch]
+            assert self.trainer.optimizer is not None
+            opt_lr = lr_finder(
+                model=self.trainer.model,
+                optimizer=self.trainer.optimizer,
+                criterion=self.trainer.criterion,
+                i_train=i_batch,
+                u_target_train=u_batch,
+                init_lr=init_lr,
+                max_lr=1.0,
+                steps=50,
+                plot_result=False,
+            )
             Log.lr_found(opt_lr)
             self._opt_lr = opt_lr  # Store for escape logic
             Log.begin_training()
