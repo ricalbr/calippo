@@ -867,7 +867,7 @@ class TrainingPipeline:
 
             # Compute batch size first (needed for LR scaling)
             batch_size = self._resolve_batch_size(self.config.batch_size, self.trainer.model, len(i_train))
-            Log.info(f"Training batch size: {batch_size}")
+            Log.info(f"Batch size    : {batch_size}")
 
             # Scale LR with batch size (linear scaling rule) using n_modes-adaptive base LR
             base_lr_finder = compute_base_lr_finder(self.trainer.model.n_modes)

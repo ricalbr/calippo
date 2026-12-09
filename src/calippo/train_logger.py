@@ -382,7 +382,7 @@ class Log:
             Optimal learning rate found.
         """
         lr_str = f"{lr:.3e}"
-        print(f"\n  {_tag_with_pad(TAG_INFO)} Learning rate : {lr_str}\n")
+        print(f"  {_tag_with_pad(TAG_INFO)} Learning rate : {lr_str}")
 
     @staticmethod
     def lr_change(old_lr: float, new_lr: float, reason: str = "") -> None:
