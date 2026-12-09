@@ -48,7 +48,7 @@ class _C:
     BOLD = "\033[1m"
     DIM = "\033[2m"
 
-    # Foreground colors
+    # Standard foreground colors (softer)
     RED = "\033[31m"
     GREEN = "\033[32m"
     YELLOW = "\033[33m"
@@ -58,13 +58,21 @@ class _C:
     WHITE = "\033[37m"
     GRAY = "\033[90m"
 
-    # Bright variants
+    # Bright variants (kept for reference, but standard colors used for softness)
     BRIGHT_RED = "\033[91m"
     BRIGHT_GREEN = "\033[92m"
     BRIGHT_YELLOW = "\033[93m"
     BRIGHT_BLUE = "\033[94m"
     BRIGHT_MAGENTA = "\033[95m"
     BRIGHT_CYAN = "\033[96m"
+
+    # Soft variants (DIM + color for gentle appearance)
+    SOFT_RED = "\033[2;31m"
+    SOFT_GREEN = "\033[2;32m"
+    SOFT_YELLOW = "\033[2;33m"
+    SOFT_BLUE = "\033[2;34m"
+    SOFT_MAGENTA = "\033[2;35m"
+    SOFT_CYAN = "\033[2;36m"
 
     _no_color: bool = False
 
@@ -115,14 +123,14 @@ TAG_WARN = _make_tag("WARN", _C.YELLOW)
 TAG_ERROR = _make_tag("ERROR", _C.RED)
 TAG_XT = _make_tag("XT-FIX", _C.MAGENTA)
 TAG_CURR = _make_tag("CURR", _C.CYAN)
-TAG_LBFGS = _make_tag("LBFGS", _C.BRIGHT_MAGENTA)
-TAG_CKPT = _make_tag("CKPT", _C.BRIGHT_BLUE)
-TAG_ESCAPE = _make_tag("ESCAPE", _C.BRIGHT_RED)
-TAG_TARGET = _make_tag("TARGET", _C.BRIGHT_GREEN)
-TAG_LR = _make_tag("LR", _C.BRIGHT_CYAN)
-TAG_MODEL = _make_tag("MODEL", _C.BRIGHT_CYAN)
-TAG_DATA = _make_tag("DATA", _C.BRIGHT_CYAN)
-TAG_EPOCH = _make_tag("EPOCH", _C.BLUE)
+TAG_LBFGS = _make_tag("LBFGS", _C.MAGENTA)
+TAG_CKPT = _make_tag("CKPT", _C.BLUE)
+TAG_ESCAPE = _make_tag("ESCAPE", _C.RED)
+TAG_TARGET = _make_tag("TARGET", _C.GREEN)
+TAG_LR = _make_tag("LR", _C.CYAN)
+TAG_MODEL = _make_tag("MODEL", _C.CYAN)
+TAG_DATA = _make_tag("DATA", _C.CYAN)
+TAG_EPOCH = _make_tag("EPOCH", _C.MAGENTA)
 
 
 class Log:
@@ -141,7 +149,7 @@ class Log:
         train_fid_str = f"{m.train_fid:.5f}"
 
         if _C.enabled():
-            # Highlight fidelity > 99.5% in green
+            # Highlight fidelity > 99.5% in bright green
             if m.test_fid > 0.995:
                 test_fid_str = _color(test_fid_str, _C.BRIGHT_GREEN)
             elif m.test_fid > 0.99:
@@ -178,7 +186,7 @@ class Log:
             Number of anomalous elements reset.
         """
         kind_str = _color(kind, _C.BOLD) if _C.enabled() else kind
-        n_str = _color(str(n_ill), _C.BRIGHT_RED) if _C.enabled() else str(n_ill)
+        n_str = _color(str(n_ill), _C.SOFT_RED) if _C.enabled() else str(n_ill)
         print(f"  {_tag_with_pad(TAG_XT)} {kind_str:>12} → {n_str} anomalous elements reset")
 
     @staticmethod
@@ -229,7 +237,7 @@ class Log:
         if Log.VERBOSE_LBFGS:
             iter_str = _color(f"{iter_num:3d}", _C.BOLD) if _C.enabled() else f"{iter_num:3d}"
             train_str = _color(f"{train_fid:.6f}", _C.GREEN) if _C.enabled() else f"{train_fid:.6f}"
-            test_str = _color(f"{test_fid:.6f}", _C.BRIGHT_GREEN) if _C.enabled() else f"{test_fid:.6f}"
+            test_str = _color(f"{test_fid:.6f}", _C.GREEN) if _C.enabled() else f"{test_fid:.6f}"
             loss_str = _color(f"{loss:.2e}", _C.DIM) if _C.enabled() else f"{loss:.2e}"
             print(
                 f"    {_tag_with_pad(TAG_LBFGS)} iter {iter_str}: train={train_str}  test={test_str}  loss={loss_str}"
@@ -248,7 +256,7 @@ class Log:
         """
         loss_str = _color(f"{loss:.2e}", _C.DIM) if _C.enabled() else f"{loss:.2e}"
         test_str = (
-            _color(f"{test_fid:.5f}", _C.BRIGHT_GREEN if test_fid > 0.99 else _C.GREEN)
+            _color(f"{test_fid:.5f}", _C.GREEN)
             if _C.enabled()
             else f"{test_fid:.5f}"
         )
@@ -269,7 +277,7 @@ class Log:
         """
         target_str = _color(f"{target:.4f}", _C.BOLD) if _C.enabled() else f"{target:.4f}"
         epoch_str = _color(str(epoch), _C.BOLD) if _C.enabled() else str(epoch)
-        test_str = _color(f"{test_fid:.5f}", _C.BRIGHT_GREEN) if _C.enabled() else f"{test_fid:.5f}"
+        test_str = _color(f"{test_fid:.5f}", _C.GREEN) if _C.enabled() else f"{test_fid:.5f}"
         print(f"  {_tag_with_pad(TAG_TARGET)} fidelity {target_str} reached at epoch {epoch_str} (test={test_str})")
 
     @staticmethod
@@ -300,7 +308,7 @@ class Log:
         """
         idx_str = _color(str(start_idx), _C.BOLD) if _C.enabled() else str(start_idx)
         fid_str = (
-            _color(f"{best_fid:.5f}", _C.BRIGHT_GREEN if best_fid > 0.99 else _C.GREEN)
+            _color(f"{best_fid:.5f}", _C.GREEN)
             if _C.enabled()
             else f"{best_fid:.5f}"
         )
@@ -317,7 +325,7 @@ class Log:
         max_attempts : int
             Maximum allowed attempts.
         """
-        att_str = _color(f"{attempt}/{max_attempts}", _C.BRIGHT_RED) if _C.enabled() else f"{attempt}/{max_attempts}"
+        att_str = _color(f"{attempt}/{max_attempts}", _C.RED) if _C.enabled() else f"{attempt}/{max_attempts}"
         print(f"  {_tag_with_pad(TAG_ESCAPE)} stagnation — attempt {att_str}")
 
     @staticmethod
@@ -339,7 +347,7 @@ class Log:
         fid : float
             New best fidelity value.
         """
-        fid_str = _color(f"{fid:.6f}", _C.BRIGHT_GREEN) if _C.enabled() else f"{fid:.6f}"
+        fid_str = _color(f"{fid:.6f}", _C.GREEN) if _C.enabled() else f"{fid:.6f}"
         print(f"  {_tag_with_pad(TAG_OK)} new best fidelity: {fid_str}")
 
     @staticmethod
@@ -355,7 +363,7 @@ class Log:
         import pathlib
 
         name = pathlib.Path(path).name
-        name_str = _color(name, _C.BRIGHT_BLUE) if _C.enabled() else name
+        name_str = _color(name, _C.BLUE) if _C.enabled() else name
         print(f"  {_tag_with_pad(TAG_CKPT)} saved: {name_str}")
 
     @staticmethod
@@ -574,7 +582,7 @@ class Log:
         """Print training start header."""
         # Match epoch line length: 80 chars total, prefix is 26 chars
         begin_str = _color("Begin Training", _C.BOLD) if _C.enabled() else "Begin Training"
-        print(f"\n  {_tag_with_pad(TAG_INFO)} {begin_str}\n")
+        print(f"\n  {_tag_with_pad(TAG_INFO)} {begin_str}")
 
     @staticmethod
     def cal_export(path: str) -> None:
@@ -588,7 +596,7 @@ class Log:
         import pathlib
 
         name = pathlib.Path(path).name
-        name_str = _color(name, _C.BRIGHT_BLUE) if _C.enabled() else name
+        name_str = _color(name, _C.BLUE) if _C.enabled() else name
         print(f"  {_tag_with_pad(TAG_CKPT)} calibration exported: {name_str}")
 
     @staticmethod
@@ -603,7 +611,7 @@ class Log:
         import pathlib
 
         name = pathlib.Path(path).name
-        name_str = _color(name, _C.BRIGHT_BLUE) if _C.enabled() else name
+        name_str = _color(name, _C.BLUE) if _C.enabled() else name
         print(f"  {_tag_with_pad(TAG_CKPT)} calibration loaded: {name_str}")
 
     # ─── Generic ───
