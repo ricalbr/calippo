@@ -255,11 +255,7 @@ class Log:
             Final test fidelity.
         """
         loss_str = _color(f"{loss:.2e}", _C.DIM) if _C.enabled() else f"{loss:.2e}"
-        test_str = (
-            _color(f"{test_fid:.5f}", _C.GREEN)
-            if _C.enabled()
-            else f"{test_fid:.5f}"
-        )
+        test_str = _color(f"{test_fid:.5f}", _C.GREEN) if _C.enabled() else f"{test_fid:.5f}"
         print(f"  {_tag_with_pad(TAG_LBFGS)} done → loss={loss_str}  test={test_str}")
 
     @staticmethod
@@ -307,11 +303,7 @@ class Log:
             Best test fidelity achieved.
         """
         idx_str = _color(str(start_idx), _C.BOLD) if _C.enabled() else str(start_idx)
-        fid_str = (
-            _color(f"{best_fid:.5f}", _C.GREEN)
-            if _C.enabled()
-            else f"{best_fid:.5f}"
-        )
+        fid_str = _color(f"{best_fid:.5f}", _C.GREEN) if _C.enabled() else f"{best_fid:.5f}"
         print(f"  {_tag_with_pad(TAG_OK)} Start {idx_str} complete — best test fidelity: {fid_str}")
 
     @staticmethod
