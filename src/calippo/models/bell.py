@@ -141,12 +141,12 @@ class Bell(Mesh):
         N = n_modes * (n_modes - 1)
         remap = torch.zeros((N, N), dtype=dtype)
 
-        # 1. Direct mapping of the first triangular block (diagonal)
+        # Direct mapping of the first triangular block (diagonal)
         T = n_modes * (n_modes - 1) // 2
         for k in range(T):
             remap[2 * k, k] = 1
 
-        # 2. Last triangular / cross-talk blocks generation based on n_modes pattern
+        # Last triangular / cross-talk blocks generation based on n_modes pattern
         n_last = (n_modes - 1) * (n_modes - 2) // 2
         col = N - n_last
 

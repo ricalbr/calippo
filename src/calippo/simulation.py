@@ -243,7 +243,7 @@ def generate_synthetic_dataset(
     cal_dir.mkdir(parents=True, exist_ok=True)
     data_dir.mkdir(parents=True, exist_ok=True)
 
-    # 1. Instantiate ground-truth processor and ideal reference processor
+    # Instantiate ground-truth processor and ideal reference processor
     gt_processor = mesh(
         n_modes=n_modes,
         non_linear=True,
@@ -259,7 +259,7 @@ def generate_synthetic_dataset(
     with torch.no_grad():
         ideal_processor.xtalk.mul_(xtalk_ampl)
 
-    # 2. Generate, export, and load random ground-truth calibration
+    # Generate, export, and load random ground-truth calibration
     sp, xt, nl, sigma = generate_random_calibration(
         gt_processor,
         xtalk_ampl=xtalk_ampl,
@@ -279,7 +279,7 @@ def generate_synthetic_dataset(
     )
     gt_processor.load_calibration(cal_path)
 
-    # 3. Generate random currents and simulate ideal vs. experimental responses
+    # Generate random currents and simulate ideal vs. experimental responses
     Log.info(f"Synthetic Dataset Generation for N={n_modes}")
     start_t = time.perf_counter()
 
@@ -295,7 +295,7 @@ def generate_synthetic_dataset(
     Log.info(f"Elapsed time      : {time.perf_counter() - start_t:.3f} s")
     Log.info(f"Baseline fidelity : {baseline_fid:.4f}")
 
-    # 4. Save dataset in the format expected by calibration.load_data()
+    # Save dataset in the format expected by calibration.load_data()
     dataset = {
         "u_the": u_the.cpu(),
         "u_exp": u_exp.cpu(),

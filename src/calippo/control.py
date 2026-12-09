@@ -119,7 +119,7 @@ class UniversalPhotonicProcessor:
         if len(self.shifter_map) != num_modes * (num_modes - 1):
             raise ValueError("[UPP][ERROR] Electrical mapping lists must match number of shifters N(N-1).")
 
-        # Initialize Hardware 1 & 2: Fiber Switch and Power Meter (Optional)
+        # Initialize Fiber Switch and Power Meter (Optional)
         if switch_resource:
             self.switch = FiberSwitch(switch_resource, transient=self.switch_transient, verbose=verbose)
             self.pm = OPM150(power_unit=1, verbose=verbose)
@@ -129,7 +129,7 @@ class UniversalPhotonicProcessor:
             self.switch = None
             self.pm = None
 
-        # Initialize Hardware 3: Qontrol Driver (Optional)
+        # Initialize Qontrol Driver (Optional)
         if q8iv_resource:
             self.drv = Q8iv(
                 q8iv_resource,
