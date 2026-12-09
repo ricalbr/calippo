@@ -31,12 +31,15 @@ import pickle
 import time
 import warnings
 from dataclasses import dataclass
-from typing import Callable, Optional
+from typing import TYPE_CHECKING, Callable, Optional
 
 import matplotlib.figure
 import matplotlib.pyplot as plt
 import numpy as np
 import torch
+
+if TYPE_CHECKING:
+    from calippo.models.base import Mesh
 
 from calippo.tools import (
     amplitude_fidelity,
@@ -48,6 +51,69 @@ from calippo.train_logger import Log, TrainMetrics
 
 @dataclass
 class TrainingConfig:
+    """Configuration for the multi-start training pipeline.
+
+    Parameters
+    ----------
+    train_ratio : float, default=0.8
+        Fraction of data to use for training (rest for validation).
+    current_2pi : float, default=10.0
+        Current (mA) that produces a 2π phase shift for cross-talk initialization.
+    target_fidelity : float, default=0.99999
+        Target test fidelity to stop training early.
+    num_starts : int, default=10
+        Number of random restarts (multi-start optimization).
+    max_epochs : int, default=1_000_000
+        Maximum epochs per start.
+    check_interval : int, default=250
+        Epochs between fidelity evaluations and logging.
+
+    escape_patience : int, default=500
+        Epochs without improvement before triggering escape.
+    max_escape_attempts : int, default=15
+        Maximum escape attempts per start.
+    min_loss_rel_delta : float, default=0.01
+        Relative loss improvement threshold to reset stagnation counter.
+    xt_check_interval : int, default=1001
+        Epochs between cross-talk anomaly checks (0 to disable).
+
+    initial_lr : float, default=1e-7
+        Initial learning rate (overridden by LR finder).
+    lr_scheduler_patience : int, default=200
+        ReduceLROnPlateau patience in evaluation steps.
+    lr_scheduler_factor : float, default=0.5
+        ReduceLROnPlateau factor.
+    min_lr : float, default=1e-6
+        Minimum learning rate to prevent over-decay.
+    verbose_optimizer : bool, default=False
+        Log optimizer group learning rates on initialization.
+
+    adam_lr_multipliers : dict[str, float] | None, default=None
+        Per-parameter-group LR multipliers for AdamW. Keys: 'static_phases',
+        'xtalk', 'nl_factor', 'sigma'. If None, auto-computed from n_modes.
+    adam_weight_decay : float | None, default=None
+        AdamW weight decay. If None, auto-scaled as 1/n_modes².
+    adam_eps : float | None, default=None
+        AdamW epsilon for numerical stability. If None, auto-scaled as 1/n_modes.
+
+    n_modes : int | None, default=None
+        Number of modes for n_modes-aware hyperparameter scaling.
+        If None, set from model in TrainingPipeline.run().
+    overfit_patience : int, default=5
+        Stop if validation fidelity drops this many checks while training fidelity rises.
+
+    checkpoint_interval : int, default=5000
+        Epochs between checkpoints.
+    checkpoint_dir : str, default="checkpoints/"
+        Directory for checkpoint files.
+
+    seed : int, default=42
+        Random seed for reproducibility.
+    batch_size : int | None, default=None
+        Mini-batch size. None = auto-compute optimal, 0 = full batch, >0 = use value.
+    use_hybrid_training : bool, default=False
+        If True, switch to full batch after initial phase (deprecated).
+    """
 
     # Multi-Start Params
     train_ratio: float = 0.8
@@ -72,7 +138,18 @@ class TrainingConfig:
 
     # Per-parameter-group LR multipliers for Adam (base_lr * multiplier)
     # static_phases: 1.0 (base), xtalk: 0.1, nl_factor: 0.01, sigma: 0.5
-    adam_lr_multipliers: Optional[dict[str, float]] = None  # Set in __post_init__
+    # If None, auto-computed from n_modes in __post_init__
+    adam_lr_multipliers: Optional[dict[str, float]] = None
+
+    # AdamW hyperparameters (n_modes-adaptive if None)
+    # weight_decay: scales as 1/n_modes^2 to compensate for more parameters
+    # eps: scales as 1/n_modes for numerical stability at low LR
+    adam_weight_decay: float | None = None
+    adam_eps: float | None = None
+
+    # Number of modes for n_modes-aware hyperparameter scaling
+    # If None, set from model in TrainingPipeline.run()
+    n_modes: int | None = None
 
     # Overfitting detection
     overfit_patience: int = 5  # Stop if val fid drops this many checks while train fid rises
@@ -88,14 +165,27 @@ class TrainingConfig:
     # Mini-batch all the way (no hybrid full-batch switch)
     use_hybrid_training: bool = False
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         if self.adam_lr_multipliers is None:
-            self.adam_lr_multipliers = {
-                'static_phases': 1.0,
-                'xtalk': 0.1,
-                'nl_factor': 0.01,
-                'sigma': 0.5,
-            }
+            if self.n_modes is not None:
+                self.adam_lr_multipliers = compute_adam_lr_multipliers(self.n_modes)
+            else:
+                self.adam_lr_multipliers = {
+                    "static_phases": 1.0,
+                    "xtalk": 0.1,
+                    "nl_factor": 0.01,
+                    "sigma": 0.5,
+                }
+        if self.adam_weight_decay is None:
+            if self.n_modes is not None:
+                self.adam_weight_decay = compute_adam_weight_decay(self.n_modes)
+            else:
+                self.adam_weight_decay = 0.0
+        if self.adam_eps is None:
+            if self.n_modes is not None:
+                self.adam_eps = compute_adam_eps(self.n_modes)
+            else:
+                self.adam_eps = 1e-8
 
 
 def linear_init_parameters(
@@ -175,7 +265,17 @@ def linear_init_parameters(
     apply_constraints(model)
 
 
-def apply_constraints(model):
+def apply_constraints(model: Mesh) -> None:
+    """Apply physical constraints to model parameters in-place.
+
+    Enforces non-negativity of cross-talk elements (respecting sign structure)
+    and non-linear factors.
+
+    Parameters
+    ----------
+    model : Mesh
+        Photonic processor model to constrain.
+    """
     # in-line updates
     with torch.no_grad():
         model.xtalk.abs_().mul_(model.xtalk_sign)
@@ -183,67 +283,193 @@ def apply_constraints(model):
             model.nl_factor.abs_()
 
 
-def state_dict_to_cpu(model):
-    """
-    Detached CPU copy of the model state_dict. Keeping checkpoints on the CPU makes the saved pickle
-    loadable on machines without CUDA, and does not hold GPU memory. `load_state_dict` copies the
+def state_dict_to_cpu(model: Mesh) -> dict[str, torch.Tensor]:
+    """Create a detached CPU copy of the model state_dict.
+
+    Keeping checkpoints on the CPU makes the saved pickle loadable on machines
+    without CUDA, and does not hold GPU memory. `load_state_dict` copies the
     tensors back onto whatever device the model lives on.
+
+    Parameters
+    ----------
+    model : Mesh
+        Photonic processor model.
+
+    Returns
+    -------
+    dict[str, torch.Tensor]
+        State dictionary with all tensors on CPU.
     """
     sd = model.state_dict()
     return type(sd)((k, v.detach().cpu().clone()) for k, v in sd.items())
 
 
-def compute_optimal_batch_size(
+def compute_adam_lr_multipliers(
     n_modes: int,
-    train_samples: int,
-    min_batch: int = 1024,
-    max_batch: int = 4096,
-    target_updates_per_epoch: int = 30,
     reference_n_modes: int = 6,
-    reference_batch: int = 1000,
-) -> int:
-    """
-    Compute optimal mini-batch size that scales with model complexity and dataset size.
+) -> dict[str, float]:
+    """Compute n_modes-adaptive LR multipliers for AdamW parameter groups.
 
-    The batch size scales with:
-    1. Model size: ~n_modes (since params ~ n_modes^2, sqrt(params) ~ n_modes)
-    2. Dataset size: target ~target_updates_per_epoch updates per epoch
-
-    Uses geometric mean of both scalings for balanced behavior.
+    Scaling rationale:
+    - static_phases: 1.0 (base reference)
+    - xtalk: parameter count ~n_modes², so scale as sqrt(n_modes/ref) to maintain
+      similar gradient magnitude relative to parameter count
+    - nl_factor: same scaling as xtalk
+    - sigma: MZI count grows but each is independent; keep stable at 0.5
 
     Parameters
     ----------
     n_modes : int
         Number of optical modes.
+    reference_n_modes : int, default=6
+        Reference mode count (where base multipliers were tuned).
+
+    Returns
+    -------
+    dict[str, float]
+        LR multipliers for each parameter group.
+    """
+    scale = math.sqrt(n_modes / reference_n_modes)
+    return {
+        "static_phases": 1.0,
+        "xtalk": 0.1 * scale,
+        "nl_factor": 0.01 * scale,
+        "sigma": 0.5,
+    }
+
+
+def compute_adam_weight_decay(
+    n_modes: int,
+    reference_n_modes: int = 6,
+    base_weight_decay: float = 1e-4,
+) -> float:
+    """Compute n_modes-adaptive weight decay for AdamW.
+
+    Weight decay should scale inversely with parameter count to maintain
+    similar regularization strength per parameter. Since params ~ n_modes²,
+    weight_decay ~ 1/n_modes².
+
+    Parameters
+    ----------
+    n_modes : int
+        Number of optical modes.
+    reference_n_modes : int, default=6
+        Reference mode count.
+    base_weight_decay : float, default=1e-4
+        Weight decay at reference_n_modes.
+
+    Returns
+    -------
+    float
+        Scaled weight decay.
+    """
+    scale = (reference_n_modes / n_modes) ** 2
+    return base_weight_decay * scale
+
+
+def compute_adam_eps(
+    n_modes: int,
+    reference_n_modes: int = 6,
+    base_eps: float = 1e-8,
+) -> float:
+    """Compute n_modes-adaptive epsilon for AdamW.
+
+    Epsilon provides numerical stability for small gradients. With more parameters
+    and potentially smaller per-parameter gradients at larger n_modes, scale eps
+    inversely with n_modes.
+
+    Parameters
+    ----------
+    n_modes : int
+        Number of optical modes.
+    reference_n_modes : int, default=6
+        Reference mode count.
+    base_eps : float, default=1e-8
+        Epsilon at reference_n_modes.
+
+    Returns
+    -------
+    float
+        Scaled epsilon.
+    """
+    scale = reference_n_modes / n_modes
+    return base_eps * scale
+
+
+def compute_base_lr_finder(
+    n_modes: int,
+    reference_n_modes: int = 6,
+    base_lr_n6: float = 1.48e-3,
+) -> float:
+    """Compute n_modes-adaptive base learning rate for LR finder.
+
+    Optimal LR typically scales as 1/sqrt(parameter_count) for Adam.
+    Since parameter count ~ n_modes², base_lr ~ 1/n_modes.
+
+    Parameters
+    ----------
+    n_modes : int
+        Number of optical modes.
+    reference_n_modes : int, default=6
+        Reference mode count where base_lr_n6 was tuned.
+    base_lr_n6 : float, default=1.48e-3
+        Base LR at reference_n_modes (tuned for N=6).
+
+    Returns
+    -------
+    float
+        Scaled base learning rate for LR finder.
+    """
+    return base_lr_n6 * (reference_n_modes / n_modes)
+
+
+def compute_optimal_batch_size(
+    model: Mesh,
+    train_samples: int,
+    min_batch: int = 256,
+    max_batch: int = 4096,
+    target_updates_per_epoch: int = 30,
+    reference_batch: int = 1000,
+) -> int:
+    """Compute optimal mini-batch size that scales with model complexity and dataset size.
+
+    The batch size scales with:
+    1. Model size: uses actual trainable parameter count from model.training_parameters
+    2. Dataset size: target ~target_updates_per_epoch updates per epoch
+
+    Uses the maximum of both scalings (both constraints must be satisfied).
+
+    Parameters
+    ----------
+    model : Mesh
+        Photonic processor model with training_parameters property.
     train_samples : int
         Number of training samples.
-    min_batch : int, optional
-        Minimum batch size. Default 256.
-    max_batch : int, optional
-        Maximum batch size. Default 4096.
-    target_updates_per_epoch : int, optional
-        Target number of parameter updates per epoch. Default 30.
-    reference_n_modes : int, optional
-        Reference mode count for scaling. Default 6.
-    reference_batch : int, optional
-        Reference batch size at reference_n_modes. Default 1000.
+    min_batch : int, default=256
+        Minimum batch size.
+    max_batch : int, default=8192
+        Maximum batch size.
+    target_updates_per_epoch : int, default=30
+        Target number of parameter updates per epoch.
+    reference_batch : int, default=1000
+        Reference batch size at reference model (N=6, ~178 params).
 
     Returns
     -------
     int
         Computed optimal batch size.
     """
-    import math
-
-    # parameter count scaling (params ~ n_modes^2, so sqrt(params) ~ n_modes)
-    param_scale = n_modes / reference_n_modes
-    batch_by_params = reference_batch * param_scale
+    # parameter count scaling using actual trainable parameters
+    n_params = model.training_parameters
+    reference_params = 178  # N=6 Bell: static(25) + xtalk(112) + nl(25) + sigma(15) = 177 ≈ 178
+    param_scale = n_params / reference_params
+    batch_by_params = int(reference_batch * param_scale)
 
     # dataset size scaling (target fixed updates/epoch)
     batch_by_dataset = max(train_samples // target_updates_per_epoch, min_batch)
 
-    # Geometric mean for balanced scaling
-    batch = int(math.sqrt(batch_by_params * batch_by_dataset))
+    # Use maximum: must satisfy both parameter count and dataset constraints
+    batch = max(batch_by_params, batch_by_dataset)
 
     # Clamp to bounds
     return min(max(batch, min_batch), max_batch)
@@ -254,8 +480,7 @@ def compute_scaled_lr(
     batch_size: int,
     reference_batch: int = 640,
 ) -> float:
-    """
-    Scale learning rate linearly with batch size (linear scaling rule).
+    """Scale learning rate linearly with batch size (linear scaling rule).
 
     Parameters
     ----------
@@ -263,8 +488,8 @@ def compute_scaled_lr(
         Base learning rate at reference_batch.
     batch_size : int
         Actual batch size being used.
-    reference_batch : int, optional
-        Reference batch size for base_lr. Default 640.
+    reference_batch : int, default=640
+        Reference batch size for base_lr.
 
     Returns
     -------
@@ -274,32 +499,38 @@ def compute_scaled_lr(
     return base_lr * (batch_size / reference_batch)
 
 
-def _plot_lr_finder(lrs, losses, optimal_lr, optimal_loss, noise_idx):
+def _plot_lr_finder(
+    lrs: list[float],
+    losses: list[float],
+    optimal_lr: float,
+    optimal_loss: float,
+    noise_idx: int,
+) -> None:
     """Plot the LR range test curve with the optimal and noise-onset points marked."""
     plt.figure(figsize=(8, 5))
-    plt.plot(lrs, losses, label='Raw Loss', color='blue')
+    plt.plot(lrs, losses, label="Raw Loss", color="blue")
     plt.scatter(
         optimal_lr,
         optimal_loss,
-        color='red',
+        color="red",
         s=50,
         zorder=5,
-        label=f'Optimal LR: {optimal_lr:.2e}',
+        label=f"Optimal LR: {optimal_lr:.2e}",
     )
     plt.scatter(
         lrs[noise_idx],
         losses[noise_idx],
-        color='orange',
+        color="orange",
         s=50,
         zorder=4,
-        label='First Minimum (Noise Start)',
-        marker='X',
+        label="First Minimum (Noise Start)",
+        marker="X",
     )
-    plt.xscale('log')
-    plt.xlabel('Learning Rate')
-    plt.ylabel('Loss (MSE)')
-    plt.title('Learning Rate Finder (Pre-Noise Steepest Descent)')
-    plt.grid(True, which='both', ls='--', alpha=0.5)
+    plt.xscale("log")
+    plt.xlabel("Learning Rate")
+    plt.ylabel("Loss (MSE)")
+    plt.title("Learning Rate Finder (Pre-Noise Steepest Descent)")
+    plt.grid(True, which="both", ls="--", alpha=0.5)
     plt.legend()
     plt.show()
 
@@ -315,20 +546,45 @@ def lr_finder(
     steps: int = 100,
     plot_result: bool = True,
 ) -> float:
-    """
-    Classic LR range test: ramp the learning rate exponentially from
+    """Classic LR range test: ramp the learning rate exponentially from
     `init_lr` to `max_lr` over `steps` optimizer steps, and pick the LR at
     the steepest point of descent *before* the loss starts climbing back up
     (which marks the onset of the noise-dominated regime).
 
     The model/optimizer state is restored to its pre-test values before
     returning, so this is a non-destructive probe.
+
+    Parameters
+    ----------
+    model : torch.nn.Module
+        Model to test.
+    optimizer : torch.optim.Optimizer
+        Optimizer to use.
+    criterion : Callable[[torch.Tensor, torch.Tensor], torch.Tensor]
+        Loss function.
+    i_train : torch.Tensor
+        Training input currents.
+    u_target_train : torch.Tensor
+        Target unitary magnitudes.
+    init_lr : float, default=1e-7
+        Initial learning rate.
+    max_lr : float, default=1.0
+        Maximum learning rate.
+    steps : int, default=100
+        Number of steps in the LR range test.
+    plot_result : bool, default=True
+        Whether to plot the result.
+
+    Returns
+    -------
+    float
+        Optimal learning rate found.
     """
     initial_state = copy.deepcopy(model.state_dict())
     initial_optim = copy.deepcopy(optimizer.state_dict())
 
     param_group = optimizer.param_groups[0]
-    param_group['lr'] = init_lr
+    param_group["lr"] = init_lr
     mult = (max_lr / init_lr) ** (1 / steps)
 
     lrs = []
@@ -349,11 +605,11 @@ def lr_finder(
 
         loss.backward()
         optimizer.step()
-        apply_constraints(model)
+        apply_constraints(model)  # type: ignore[arg-type]
 
-        lrs.append(param_group['lr'])
+        lrs.append(param_group["lr"])
         losses.append(loss_val)
-        param_group['lr'] *= mult
+        param_group["lr"] *= mult
 
     loss_grads = np.gradient(losses)
 
@@ -462,7 +718,7 @@ class Trainer:
         use_fixed_lr: bool = False,
         lr_multipliers: dict[str, float] | None = None,
         eps: float | None = None,
-        weight_decay: float = 0.0,
+        weight_decay: float | None = None,
     ):
         """Initialize optimizer with per-parameter-group learning rates.
 
@@ -472,11 +728,17 @@ class Trainer:
                          If False, use ReduceLROnPlateau scheduler.
             lr_multipliers: Dict mapping parameter names to LR multipliers (base_lr * multiplier).
                            If None, uses config.adam_lr_multipliers.
-            eps: AdamW epsilon (for numerical stability at very low LR). If None, uses default 1e-8.
-            weight_decay: Weight decay for AdamW (default 0.0 for no decay).
+            eps: AdamW epsilon (for numerical stability at very low LR). If None, uses config.adam_eps.
+            weight_decay: Weight decay for AdamW. If None, uses config.adam_weight_decay.
         """
         if lr_multipliers is None:
             lr_multipliers = self.config.adam_lr_multipliers
+
+        # Use config defaults for eps and weight_decay if not provided
+        if eps is None:
+            eps = self.config.adam_eps if self.config.adam_eps is not None else 1e-8
+        if weight_decay is None:
+            weight_decay = self.config.adam_weight_decay if self.config.adam_weight_decay is not None else 0.0
 
         # Build parameter groups based on parameter names
         param_groups = []
@@ -493,17 +755,11 @@ class Trainer:
         try:
             # Fused AdamW: one kernel for all parameters instead of several per parameter (CUDA only).
             if self.model.device.type == "cuda":
-                self.optimizer = torch.optim.AdamW(
-                    param_groups, fused=True, eps=eps if eps is not None else 1e-8, weight_decay=weight_decay
-                )
+                self.optimizer = torch.optim.AdamW(param_groups, fused=True, eps=eps, weight_decay=weight_decay)
             else:
-                self.optimizer = torch.optim.AdamW(
-                    param_groups, eps=eps if eps is not None else 1e-8, weight_decay=weight_decay
-                )
+                self.optimizer = torch.optim.AdamW(param_groups, eps=eps, weight_decay=weight_decay)
         except (RuntimeError, ValueError):
-            self.optimizer = torch.optim.AdamW(
-                param_groups, eps=eps if eps is not None else 1e-8, weight_decay=weight_decay
-            )
+            self.optimizer = torch.optim.AdamW(param_groups, eps=eps, weight_decay=weight_decay)
         self.optimizer.state.clear()
 
         # Log the effective LRs per group (if verbose)
@@ -559,7 +815,7 @@ class TrainingPipeline:
         self._checkpoint_path.mkdir(parents=True, exist_ok=True)
 
     @staticmethod
-    def _resolve_batch_size(batch_size: int | None, n_modes: int, train_samples: int) -> int:
+    def _resolve_batch_size(batch_size: int | None, model, train_samples: int) -> int:
         """
         Resolve batch size from config value.
 
@@ -567,8 +823,8 @@ class TrainingPipeline:
         ----------
         batch_size : int | None
             Config batch size: None = auto-compute optimal, 0 = full batch, >0 = use value.
-        n_modes : int
-            Number of modes (for optimal batch size computation).
+        model : Mesh
+            Photonic processor model with training_parameters property.
         train_samples : int
             Number of training samples (for full batch).
 
@@ -578,7 +834,7 @@ class TrainingPipeline:
             Resolved batch size.
         """
         if batch_size is None:
-            return compute_optimal_batch_size(n_modes=n_modes, train_samples=train_samples)
+            return compute_optimal_batch_size(model=model, train_samples=train_samples)
         elif batch_size == 0:
             return train_samples
         else:
@@ -588,6 +844,10 @@ class TrainingPipeline:
 
         i_train, u_train = train_data
         i_test, u_test = test_data
+
+        # Set n_modes on config for n_modes-aware hyperparameters if not set
+        if self.config.n_modes is None:
+            self.config.n_modes = self.trainer.model.n_modes
 
         # Set seeds for reproducibility
         self._set_seeds(self.config.seed)
@@ -606,11 +866,11 @@ class TrainingPipeline:
             reinitialize_model_parameters(self.trainer.model, self.config.current_2pi)  # TODO: improve here
 
             # Compute batch size first (needed for LR scaling)
-            batch_size = self._resolve_batch_size(self.config.batch_size, self.trainer.model.n_modes, len(i_train))
+            batch_size = self._resolve_batch_size(self.config.batch_size, self.trainer.model, len(i_train))
             Log.info(f"Training batch size: {batch_size}")
 
-            # Scale LR with batch size (linear scaling rule)
-            base_lr_finder = 1.48e-3  # reference LR at batch=640
+            # Scale LR with batch size (linear scaling rule) using n_modes-adaptive base LR
+            base_lr_finder = compute_base_lr_finder(self.trainer.model.n_modes)
             opt_lr = compute_scaled_lr(base_lr_finder, batch_size, reference_batch=640)
 
             self.trainer.init_optimizer(opt_lr)
@@ -627,7 +887,7 @@ class TrainingPipeline:
                 self._opt_lr = self.config.initial_lr
 
             # Compute batch size for resume case
-            batch_size = self._resolve_batch_size(self.config.batch_size, self.trainer.model.n_modes, len(i_train))
+            batch_size = self._resolve_batch_size(self.config.batch_size, self.trainer.model, len(i_train))
             Log.info(f"Training batch size: {batch_size}")
 
         train_loader = DataLoader(i_train, u_train, batch_size=batch_size, shuffle=True, device=i_train.device)
@@ -676,7 +936,7 @@ class TrainingPipeline:
                 Log.epoch(
                     TrainMetrics(
                         epoch=epoch,
-                        lr=current_lr,
+                        batch=0,
                         train_fid=fid_train,
                         test_fid=fid_test,
                         loss=loss,
@@ -1096,7 +1356,7 @@ if __name__ == "__main__":
     data_dir = root_dir / "data" / "synthetic_datasets"
     cal_dir = root_dir / "data" / "synthetic_calibrations"
 
-    n_modes = 20
+    n_modes = 12
     arch = "bell"
     datapath = data_dir / f"{arch.upper()}{n_modes}" / "dataset.pkl"
     # datapath = data_dir / f"{arch}_{n_modes}modes_random_data.pkl"

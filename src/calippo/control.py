@@ -1,8 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-@author: Francesco Ceccarelli
-
 Control module for Universal Photonic Processors (UPP).
 
 This module provides a high-level class to automate the characterization of
@@ -15,7 +13,9 @@ UniversalPhotonicProcessor
     Main controller for UPP hardware orchestration (Switch, OPM, Qontrol).
 """
 
-from typing import List, Optional
+from __future__ import annotations
+
+from typing import Optional, List
 
 import numpy as np
 
@@ -25,14 +25,11 @@ from fastruments.Qontrol import Q8iv
 from fastruments.SantecOPM150 import OPM150
 
 from calippo.models import Bell, Clements
-
-# UPP imports
 from calippo.tools import sinkhorn
 
 
 class UniversalPhotonicProcessor:
-    """
-    Controller for a multi-mode Universal Photonic Processor (UPP).
+    """Controller for a multi-mode Universal Photonic Processor (UPP).
 
     Integrates an Lfiber Switch, a Santec OPM150 and a Qontrol Q8iv driver
     to provide full characterization of the photonic chip. It also initializes
@@ -52,7 +49,8 @@ class UniversalPhotonicProcessor:
     vmax : float
         Voltage compliance in volts.
     switch_resource : str, optional
-        VISA resource string for the Lfiber switch. If provided, initializes switch and OPM.
+        VISA resource string for the Lfiber switch. If provided, initializes
+        switch and OPM.
     q8iv_resource : str, optional
         Serial port for the Qontrol driver. If provided, initializes the driver.
     switch_channels : List[int], optional
@@ -60,9 +58,10 @@ class UniversalPhotonicProcessor:
     opm_channels : List[int], optional
         Physical OPM ports connected to UPP outputs. Default is 1 to N.
     shifter_channels : List[int], optional
-        Physical Q8iv channels connected to the phase shifters. Default is 0 to N(N-1)-1.
+        Physical Q8iv channels connected to the phase shifters.
+        Default is 0 to N(N-1)-1.
     switch_transient : float, optional
-        Wait time (s) after switching mode. Default is 0.1.
+        Wait time (s) after switching mode. Default is 0.5.
     UPP_transient : float, optional
         Wait time (s) after UPP reconfiguration. Default is 0.5.
     verbose : bool, optional
@@ -76,7 +75,7 @@ class UniversalPhotonicProcessor:
         If an unsupported mesh type is provided.
     """
 
-    _MESHES_ = {"clements": Clements, "bell": Bell}
+    _MESHES_: dict[str, type] = {"clements": Clements, "bell": Bell}
 
     def __init__(
         self,
@@ -93,13 +92,14 @@ class UniversalPhotonicProcessor:
         switch_transient: float = 0.5,
         UPP_transient: float = 0.5,
         verbose: bool = True,
-    ):
+    ) -> None:
         self.num_modes = num_modes
 
         # Input validation for MZI mesh type
         if mesh_type.lower() not in self._MESHES_:
             raise ValueError(
-                f"[UPP][ERROR] Unsupported mesh_type: '{mesh_type}'. Available options: {list(self._MESHES_.keys())}"
+                f"[UPP][ERROR] Unsupported mesh_type: '{mesh_type}'. "
+                f"Available options: {list(self._MESHES_.keys())}"
             )
         self.dtwin = self._MESHES_[mesh_type.lower()](num_modes)
 
@@ -143,8 +143,7 @@ class UniversalPhotonicProcessor:
             self.drv = None
 
     def measure_power_matrix(self) -> np.ndarray:
-        """
-        Measure the raw NxN optical power matrix.
+        """Measure the raw NxN optical power matrix.
 
         Returns
         -------
@@ -170,8 +169,7 @@ class UniversalPhotonicProcessor:
         return power_matrix
 
     def measure_unitary_matrix(self) -> np.ndarray:
-        """
-        Measure the power matrix, apply Sinkhorn normalization and return
+        """Measure the power matrix, apply Sinkhorn normalization and return
         square root values.
 
         Returns
@@ -193,8 +191,7 @@ class UniversalPhotonicProcessor:
         return np.sqrt(normalized_power)
 
     def measure_shifter_resistances(self, test_current: float = 2.0) -> np.ndarray:
-        """
-        Measure the electrical resistance of the phase shifters.
+        """Measure the electrical resistance of the phase shifters.
 
         Parameters
         ----------
@@ -226,9 +223,8 @@ class UniversalPhotonicProcessor:
             print("[UPP] ... Done!")
         return resistances
 
-    def set_shifter_currents(self, currents: np.ndarray):
-        """
-        Apply a vector of currents to all mapped phase shifters.
+    def set_shifter_currents(self, currents: np.ndarray) -> None:
+        """Apply a vector of currents to all mapped phase shifters.
 
         Parameters
         ----------
@@ -245,9 +241,8 @@ class UniversalPhotonicProcessor:
             raise RuntimeError("[UPP] Electrical hardware (Qontrol) not initialized.")
         self.drv.set_current(self.shifter_map, currents)
 
-    def set_all_zero(self):
-        """
-        Set all phase shifter currents to zero.
+    def set_all_zero(self) -> None:
+        """Set all phase shifter currents to zero.
 
         Raises
         ------
@@ -258,10 +253,8 @@ class UniversalPhotonicProcessor:
             raise RuntimeError("[UPP] Electrical hardware (Qontrol) not initialized.")
         self.drv.set_all_zero()
 
-    def close(self):
-        """
-        Release only initialized hardware resources.
-        """
+    def close(self) -> None:
+        """Release only initialized hardware resources."""
         if self.drv is not None:
             self.drv.close()
         if self.switch is not None:

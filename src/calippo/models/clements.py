@@ -1,6 +1,4 @@
 """
-@author: Andrea Crespi, Francesco Ceccarelli, Riccardo Albiero
-
 Clements digital twin model for Universal Photonic Processors (UPP).
 
 This module implements the photonic processor digital twin based on the
@@ -23,8 +21,7 @@ from calippo.models.base import Mesh
 
 
 class Clements(Mesh):
-    """
-    A photonic processor built according to the Clements rectangular mesh scheme
+    """A photonic processor built according to the Clements rectangular mesh scheme
     (Clements et al., Optica 3.12, 2016: 1460-1465).
 
     Supports batched propagation and unitary decomposition with optional
@@ -51,9 +48,8 @@ class Clements(Mesh):
     """
 
     @staticmethod
-    def clements_xtalk_sign(n_modes: int, dtype: torch.dtype = torch.int8) -> torch.Tensor:
-        """
-        Sign matrix of the thermal cross-talk of a Clements mesh with ``n_modes`` modes.
+    def _xtalk_sign(n_modes: int, dtype: torch.dtype = torch.int8) -> torch.Tensor:
+        """Sign matrix of the thermal cross-talk of a Clements mesh with ``n_modes`` modes.
 
         Entry [i, j] is the sign of the phase change induced on shifter i (the victim) by the power dissipated in
         shifter j (the aggressor): +1, -1, or 0 when the two do not interact. The matrix is organized in quadrants
@@ -87,15 +83,16 @@ class Clements(Mesh):
         n_modes : int
             Number of optical modes (>= 2).
         dtype : torch.dtype, optional
-            Output dtype. Default is torch.int8; use torch.float64/torch.float32 to multiply directly with the model parameters.
+            Output dtype. Default is torch.int8; use torch.float64/torch.float32
+            to multiply directly with the model parameters.
 
         Returns
         -------
         torch.Tensor, shape (n_modes * (n_modes - 1), n_modes * (n_modes - 1))
             The sign matrix, with the phase ordering of ``clements_shifters``.
 
-        Raises:
-        -------
+        Raises
+        ------
         ValueError
             If ``n_modes`` is less than 2 or is not an even integer.
         """
@@ -134,30 +131,16 @@ class Clements(Mesh):
 
         return (interacts * sign).to(dtype)
 
-    def _generate_xtalk_sign(self) -> torch.Tensor:
-        """
-        Generate the cross-talk sign matrix for the Clements architecture,
-        encoding which phases and cross-talk elements are physically implemented
-        and their interaction signs.
-
-        Returns
-        -------
-        torch.Tensor
-            A tensor of shape ``(n_phases, n_phases)`` with entries in ``{-1, 0, +1}``.
-        """
-        return self.clements_xtalk_sign(self.n_modes, dtype=self.dtype)
-
     @property
     def n_mixing_layers(self) -> int:
         return 2 * self.n_modes  # Number of mixing layers (EXCLUDING the phase blocks)
 
     @property
     def architecture(self) -> str:
-        return "clements"
+        return "Clements"
 
     def _generate_phase_map(self) -> torch.Tensor:
-        """
-        Constant matrix ``R`` of shape ``(n_phases, n_phases)`` implementing the
+        """Constant matrix ``R`` of shape ``(n_phases, n_phases)`` implementing the
         external-phase remapping of the Clements mesh:
         ``phases_eff = phases @ R.T``.
         """
@@ -173,8 +156,7 @@ class Clements(Mesh):
         return R
 
     def _build_mixing_structure(self) -> None:
-        """
-        Precompute constant lookup buffers used by ``_compute_mixing_layer`` and ``_propagate``:
+        """Precompute constant lookup buffers used by ``_compute_mixing_layer`` and ``_propagate``:
 
         - ``_mix_const`` / ``_mix_index`` (via ``super()``): flattened representation of the ``N`` unique
           mixing-layer patterns and scatter indices for the beam-splitter entries.
@@ -207,8 +189,7 @@ class Clements(Mesh):
         self.register_buffer("_phase_pos", phase_pos, persistent=False)
 
     def _compute_mixing_layer(self) -> torch.Tensor:
-        """
-        Generate the static mixing layers (directional couplers) for the Clements
+        """Generate the static mixing layers (directional couplers) for the Clements
         architecture using precomputed scatter indices. Phase shift layers are excluded.
 
         Returns
@@ -222,8 +203,7 @@ class Clements(Mesh):
         return M_pat.unsqueeze(1).expand(N, 2, N, N).reshape(2 * N, N, N)
 
     def _propagate(self, phases: torch.Tensor) -> torch.Tensor:
-        """
-        Propagate light through the mesh given remapped phases of shape ``(B, n_phases)``,
+        """Propagate light through the mesh given remapped phases of shape ``(B, n_phases)``,
         returning a ``(B, N, N)`` view.
 
         All ``2 * N`` phase screens are built in a single vectorized step, and the batch
@@ -253,8 +233,7 @@ class Clements(Mesh):
     def phases_from_U(
         self, U_target: torch.Tensor, target_infidelity: float = 1e-6, verbose: bool = False, **kwargs
     ) -> torch.Tensor:
-        """
-        Decompose a target unitary matrix into the phases of the Clements mesh.
+        """Decompose a target unitary matrix into the phases of the Clements mesh.
 
         Parameters
         ----------

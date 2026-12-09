@@ -14,6 +14,8 @@ Both support:
 - CUDA-compatible training with mixed precision
 """
 
+from __future__ import annotations
+
 from calippo.models.base import Mesh
 from calippo.models.bell import Bell
 from calippo.models.clements import Clements

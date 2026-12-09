@@ -1,7 +1,10 @@
 """
 Professional logging utilities for calippo training pipeline.
+
 Clean, colorful output with structured formatting.
 """
+
+from __future__ import annotations
 
 import sys
 from dataclasses import dataclass
@@ -11,10 +14,26 @@ import torch
 
 @dataclass
 class TrainMetrics:
-    """Container for training metrics at evaluation checkpoints."""
+    """Container for training metrics at evaluation checkpoints.
+
+    Parameters
+    ----------
+    epoch : int
+        Current epoch number.
+    batch : int
+        Current batch number.
+    train_fid : float
+        Training fidelity.
+    test_fid : float
+        Test/validation fidelity.
+    loss : float
+        Current loss value.
+    time_per_epoch_ms : float
+        Time per epoch in milliseconds.
+    """
 
     epoch: int
-    lr: float
+    batch: int
     train_fid: float
     test_fid: float
     loss: float
@@ -85,7 +104,7 @@ def _tag_with_pad(tag: str) -> str:
     # Calculate visible length of tag (strip ANSI codes)
     import re
 
-    visible = re.sub(r'\033\[[0-9;]*m', '', tag)
+    visible = re.sub(r"\033\[[0-9;]*m", "", tag)
     pad = _MAX_TAG_LEN - len(visible) + 2  # +2 for brackets
     return tag + " " * pad
 
@@ -100,9 +119,10 @@ TAG_LBFGS = _make_tag("LBFGS", _C.BRIGHT_MAGENTA)
 TAG_CKPT = _make_tag("CKPT", _C.BRIGHT_BLUE)
 TAG_ESCAPE = _make_tag("ESCAPE", _C.BRIGHT_RED)
 TAG_TARGET = _make_tag("TARGET", _C.BRIGHT_GREEN)
-TAG_LR = _make_tag("LR", _C.BRIGHT_YELLOW)
+TAG_LR = _make_tag("LR", _C.BRIGHT_CYAN)
 TAG_MODEL = _make_tag("MODEL", _C.BRIGHT_CYAN)
 TAG_DATA = _make_tag("DATA", _C.BRIGHT_CYAN)
+TAG_EPOCH = _make_tag("EPOCH", _C.BLUE)
 
 
 class Log:
@@ -132,44 +152,80 @@ class Log:
             elif m.train_fid > 0.99:
                 train_fid_str = _color(train_fid_str, _C.GREEN)
 
-            epoch_str = _color(f"E{m.epoch:6d}", _C.BOLD)
-            lr_str = f"{m.lr:.2e}"  # No color for LR
-            loss_str = _color(f"{m.loss:.2e}", _C.DIM)
-            time_str = _color(f"{m.time_per_epoch_ms:.1f}ms", _C.DIM)
+            epoch_str = _color(f"{m.epoch:<6d}", _C.BOLD)
+            loss_str = _color(f"{m.loss:.2e}", _C.WHITE)
+            time_str = _color(f"{m.time_per_epoch_ms:.1f}ms/epoch", _C.DIM)
         else:
-            epoch_str = f"E{m.epoch:6d}"
-            lr_str = f"{m.lr:.2e}"
+            epoch_str = f"{m.epoch:<6d}"
             loss_str = f"{m.loss:.2e}"
-            time_str = f"{m.time_per_epoch_ms:.1f}ms"
+            time_str = f"{m.time_per_epoch_ms:.1f}ms/epoch"
 
         print(
-            f"  {epoch_str}  lr={lr_str}  train={train_fid_str}  test={test_fid_str}  loss={loss_str}  {time_str}/epoch"
+            f"  {_tag_with_pad(TAG_EPOCH)} {epoch_str}  train={train_fid_str}  test={test_fid_str}  loss={loss_str}  {time_str}"
         )
 
     # ─── Standout Events (indented, tagged, colorful) ───
 
     @staticmethod
     def xt_fix(kind: str, n_ill: int) -> None:
-        """Cross-talk anomaly fix — stands out with magenta tag."""
+        """Cross-talk anomaly fix — stands out with magenta tag.
+
+        Parameters
+        ----------
+        kind : str
+            Type of fix (e.g., "periodic", "escape").
+        n_ill : int
+            Number of anomalous elements reset.
+        """
         kind_str = _color(kind, _C.BOLD) if _C.enabled() else kind
         n_str = _color(str(n_ill), _C.BRIGHT_RED) if _C.enabled() else str(n_ill)
         print(f"  {_tag_with_pad(TAG_XT)} {kind_str:>12} → {n_str} anomalous elements reset")
 
     @staticmethod
     def curriculum(component: str, threshold: float) -> None:
-        """Curriculum learning unfreeze event."""
+        """Curriculum learning unfreeze event.
+
+        Parameters
+        ----------
+        component : str
+            Name of the component being unfrozen.
+        threshold : float
+            Test fidelity threshold that triggered the unfreeze.
+        """
         comp_str = component
         thresh_str = f"{threshold:.3f}"
         print(f"  {_tag_with_pad(TAG_CURR)} unfreezing {comp_str} (test fidelity > {thresh_str})")
 
     @staticmethod
     def lbfgs_phase(phase: int, total_phases: int, trigger: float) -> None:
-        """L-BFGS phase start."""
+        """L-BFGS phase start.
+
+        Parameters
+        ----------
+        phase : int
+            Current phase number.
+        total_phases : int
+            Total number of phases.
+        trigger : float
+            Fidelity threshold that triggered this phase.
+        """
         print(f"  {_tag_with_pad(TAG_LBFGS)} phase {phase}/{total_phases} triggered at fidelity ≥ {trigger:.3f}")
 
     @staticmethod
     def lbfgs_iter(iter_num: int, train_fid: float, test_fid: float, loss: float) -> None:
-        """L-BFGS iteration (verbose only)."""
+        """L-BFGS iteration (verbose only).
+
+        Parameters
+        ----------
+        iter_num : int
+            Iteration number.
+        train_fid : float
+            Training fidelity.
+        test_fid : float
+            Test fidelity.
+        loss : float
+            Loss value.
+        """
         if Log.VERBOSE_LBFGS:
             iter_str = _color(f"{iter_num:3d}", _C.BOLD) if _C.enabled() else f"{iter_num:3d}"
             train_str = _color(f"{train_fid:.6f}", _C.GREEN) if _C.enabled() else f"{train_fid:.6f}"
@@ -181,7 +237,15 @@ class Log:
 
     @staticmethod
     def lbfgs_done(loss: float, test_fid: float) -> None:
-        """L-BFGS phase completion."""
+        """L-BFGS phase completion.
+
+        Parameters
+        ----------
+        loss : float
+            Final loss value.
+        test_fid : float
+            Final test fidelity.
+        """
         loss_str = _color(f"{loss:.2e}", _C.DIM) if _C.enabled() else f"{loss:.2e}"
         test_str = (
             _color(f"{test_fid:.5f}", _C.BRIGHT_GREEN if test_fid > 0.99 else _C.GREEN)
@@ -192,7 +256,17 @@ class Log:
 
     @staticmethod
     def target_reached(target: float, epoch: int, test_fid: float) -> None:
-        """Target fidelity reached — big green success."""
+        """Target fidelity reached — big green success.
+
+        Parameters
+        ----------
+        target : float
+            Target fidelity value.
+        epoch : int
+            Epoch at which target was reached.
+        test_fid : float
+            Actual test fidelity achieved.
+        """
         target_str = _color(f"{target:.4f}", _C.BOLD) if _C.enabled() else f"{target:.4f}"
         epoch_str = _color(str(epoch), _C.BOLD) if _C.enabled() else str(epoch)
         test_str = _color(f"{test_fid:.5f}", _C.BRIGHT_GREEN) if _C.enabled() else f"{test_fid:.5f}"
@@ -200,14 +274,30 @@ class Log:
 
     @staticmethod
     def start(current: int, total: int) -> None:
-        """Multi-start begin."""
+        """Multi-start begin.
+
+        Parameters
+        ----------
+        current : int
+            Current start number.
+        total : int
+            Total number of starts.
+        """
         curr_str = _color(str(current), _C.BOLD) if _C.enabled() else str(current)
         total_str = _color(str(total), _C.BOLD) if _C.enabled() else str(total)
         print(f"\n  {_tag_with_pad(TAG_INFO)} Start {curr_str}/{total_str}")
 
     @staticmethod
     def start_complete(start_idx: int, best_fid: float) -> None:
-        """Multi-start completion."""
+        """Multi-start completion.
+
+        Parameters
+        ----------
+        start_idx : int
+            Start index.
+        best_fid : float
+            Best test fidelity achieved.
+        """
         idx_str = _color(str(start_idx), _C.BOLD) if _C.enabled() else str(start_idx)
         fid_str = (
             _color(f"{best_fid:.5f}", _C.BRIGHT_GREEN if best_fid > 0.99 else _C.GREEN)
@@ -218,7 +308,15 @@ class Log:
 
     @staticmethod
     def escape(attempt: int, max_attempts: int) -> None:
-        """Escape attempt from stagnation."""
+        """Escape attempt from stagnation.
+
+        Parameters
+        ----------
+        attempt : int
+            Current attempt number.
+        max_attempts : int
+            Maximum allowed attempts.
+        """
         att_str = _color(f"{attempt}/{max_attempts}", _C.BRIGHT_RED) if _C.enabled() else f"{attempt}/{max_attempts}"
         print(f"  {_tag_with_pad(TAG_ESCAPE)} stagnation — attempt {att_str}")
 
@@ -234,13 +332,25 @@ class Log:
 
     @staticmethod
     def best_update(fid: float) -> None:
-        """New best fidelity achieved."""
+        """New best fidelity achieved.
+
+        Parameters
+        ----------
+        fid : float
+            New best fidelity value.
+        """
         fid_str = _color(f"{fid:.6f}", _C.BRIGHT_GREEN) if _C.enabled() else f"{fid:.6f}"
         print(f"  {_tag_with_pad(TAG_OK)} new best fidelity: {fid_str}")
 
     @staticmethod
     def checkpoint(path: str) -> None:
-        """Checkpoint saved."""
+        """Checkpoint saved.
+
+        Parameters
+        ----------
+        path : str
+            Path to the saved checkpoint file.
+        """
         # Show only filename for brevity
         import pathlib
 
@@ -250,29 +360,66 @@ class Log:
 
     @staticmethod
     def resume(epoch: int, phase: int) -> None:
-        """Resumed from checkpoint."""
+        """Resumed from checkpoint.
+
+        Parameters
+        ----------
+        epoch : int
+            Epoch number from checkpoint.
+        phase : int
+            Phase number from checkpoint.
+        """
         epoch_str = _color(str(epoch), _C.BOLD) if _C.enabled() else str(epoch)
         print(f"  {_tag_with_pad(TAG_INFO)} resumed from epoch {epoch_str} (phase {phase})")
 
     @staticmethod
     def lr_found(lr: float) -> None:
-        """LR finder result."""
+        """LR finder result.
+
+        Parameters
+        ----------
+        lr : float
+            Optimal learning rate found.
+        """
         lr_str = f"{lr:.3e}"
-        print(f"  {_tag_with_pad(TAG_LR)} optimal LR = {lr_str}")
+        print(f"\n  {_tag_with_pad(TAG_INFO)} Learning rate : {lr_str}\n")
 
     @staticmethod
     def lr_change(old_lr: float, new_lr: float, reason: str = "") -> None:
-        """LR scheduler change."""
+        """LR scheduler change.
+
+        Parameters
+        ----------
+        old_lr : float
+            Previous learning rate.
+        new_lr : float
+            New learning rate.
+        reason : str, optional
+            Reason for the change.
+        """
         old_str = f"{old_lr:.2e}"
         new_str = f"{new_lr:.2e}"
         reason_str = f" ({reason})" if reason else ""
-        print(f"  {_tag_with_pad(TAG_LR)} {old_str} → {new_str}{reason_str}")
+        print(f"\n  {_tag_with_pad(TAG_INFO)} {old_str} → {new_str}{reason_str}\n")
 
     # ─── Initialization Info ───
 
     @staticmethod
     def _compute_xtalk_nz(architecture: str, n_modes: int) -> int:
-        """Compute exact number of non-zero cross-talk elements for a given architecture."""
+        """Compute exact number of non-zero cross-talk elements for a given architecture.
+
+        Parameters
+        ----------
+        architecture : str
+            Architecture name ("bell" or "clements").
+        n_modes : int
+            Number of optical modes.
+
+        Returns
+        -------
+        int
+            Number of non-zero cross-talk elements.
+        """
         N = n_modes
         arch = architecture.lower()
         if arch == "bell":
@@ -302,7 +449,29 @@ class Log:
         dtype: torch.dtype,
         xtalk_nz: int | None = None,
     ) -> None:
-        """Model architecture summary in a box (no colors, bold only)."""
+        """Model architecture summary in a box (no colors, bold only).
+
+        Parameters
+        ----------
+        architecture : str
+            Architecture name (e.g., "bell", "clements").
+        n_modes : int
+            Number of optical modes.
+        n_phases : int
+            Total number of phase shifters.
+        n_used : int
+            Number of used phase shifters.
+        non_linear : bool
+            Whether non-linear phase shifters are enabled.
+        unbalanced_beam_splitters : bool
+            Whether unbalanced beam splitters are enabled.
+        device : torch.device
+            Device the model is on.
+        dtype : torch.dtype
+            Data type of the model.
+        xtalk_nz : int, optional
+            Number of non-zero cross-talk elements. If None, computed automatically.
+        """
         # Calculate total trainable params
         if xtalk_nz is None:
             # Fallback: compute exact xtalk non-zero count per architecture
@@ -311,10 +480,10 @@ class Log:
         sigma_params = n_phases // 2 if unbalanced_beam_splitters else 0
         total_params = n_used + xtalk_nz + nl_params + sigma_params
 
-        # Box drawing characters
-        tl, tr = "┌", "┐"
-        bl, br = "└", "┘"
-        h, v = "─", "│"
+        # Box drawing characters (plain ASCII)
+        tl, tr = "+", "+"
+        bl, br = "+", "+"
+        h, v = "-", "|"
 
         title = f" {architecture.upper()} PROCESSOR MODEL SUMMARY "
         # Build content - minimal and informative
@@ -327,7 +496,7 @@ class Log:
         label_w = 20
         val_w = 8
 
-        def _fmt_dtype(dt):
+        def _fmt_dtype(dt: torch.dtype) -> tuple[str, str]:
             if dt == torch.float64 or dt == torch.double:
                 return "float64", "(Double)"
             elif dt == torch.float32 or dt == torch.float:
@@ -377,24 +546,45 @@ class Log:
 
     @staticmethod
     def data_loaded(total: int, n_train: int, n_test: int, baseline: float, batch_size: int | None = None) -> None:
-        """Dataset loaded info in tabular format (no graphic elements)."""
-        base_color = _C.YELLOW if baseline < 0.85 else _C.GREEN
-        fid_str = _color(f"{baseline:.4f}", base_color) if _C.enabled() else f"{baseline:.4f}"
+        """Dataset loaded info in tabular format (no graphic elements).
+
+        Parameters
+        ----------
+        total : int
+            Total number of samples.
+        n_train : int
+            Number of training samples.
+        n_test : int
+            Number of test samples.
+        baseline : float
+            Baseline fidelity.
+        batch_size : int, optional
+            Batch size used for training.
+        """
+        fid_str = _color(f"{baseline:.4f}", _C.WHITE, _C.BOLD) if _C.enabled() else f"{baseline:.4f}"
         print(f"  {_tag_with_pad(TAG_DATA)} Train samples : {n_train}")
         print(f"  {_tag_with_pad(TAG_DATA)} Test samples  : {n_test}")
         if batch_size is not None:
             print(f"  {_tag_with_pad(TAG_DATA)} Batch size    : {batch_size}")
-        print(f"  {_tag_with_pad(TAG_DATA)} Baseline Fid. : {fid_str}")
+        print(f"  {_tag_with_pad(TAG_DATA)} Baseline fid. : {fid_str}")
+        print()
 
     @staticmethod
     def begin_training() -> None:
         """Print training start header."""
         # Match epoch line length: 80 chars total, prefix is 26 chars
-        print(f"\n  {_tag_with_pad(TAG_INFO)} Begin Training")
+        begin_str = _color("Begin Training", _C.BOLD) if _C.enabled() else "Begin Training"
+        print(f"\n  {_tag_with_pad(TAG_INFO)} {begin_str}\n")
 
     @staticmethod
     def cal_export(path: str) -> None:
-        """Calibration exported."""
+        """Calibration exported.
+
+        Parameters
+        ----------
+        path : str
+            Path to the exported calibration file.
+        """
         import pathlib
 
         name = pathlib.Path(path).name
@@ -403,7 +593,13 @@ class Log:
 
     @staticmethod
     def cal_loaded(path: str) -> None:
-        """Calibration loaded."""
+        """Calibration loaded.
+
+        Parameters
+        ----------
+        path : str
+            Path to the loaded calibration file.
+        """
         import pathlib
 
         name = pathlib.Path(path).name
@@ -414,17 +610,35 @@ class Log:
 
     @staticmethod
     def info(msg: str) -> None:
-        """Generic info message."""
+        """Generic info message.
+
+        Parameters
+        ----------
+        msg : str
+            Message to print.
+        """
         print(f"  {_tag_with_pad(TAG_INFO)} {msg}")
 
     @staticmethod
     def warn(msg: str) -> None:
-        """Warning message."""
+        """Warning message.
+
+        Parameters
+        ----------
+        msg : str
+            Warning message to print.
+        """
         print(f"  {_tag_with_pad(TAG_WARN)} {msg}", file=sys.stderr)
 
     @staticmethod
     def error(msg: str) -> None:
-        """Error message."""
+        """Error message.
+
+        Parameters
+        ----------
+        msg : str
+            Error message to print.
+        """
         print(f"  {_tag_with_pad(TAG_ERROR)} {msg}", file=sys.stderr)
 
     @staticmethod

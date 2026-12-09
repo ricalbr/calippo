@@ -3,8 +3,8 @@ Utilities and helpers for UPP calibration/operation.
 
 This module provides utility functions for measuring and processing unitaries
 on a Universal Photonic Processor (UPP), including Sinkhorn normalization,
-fidelity metrics, random unitary generation and other. PyTorch tensor-based
-implementation supporting batched operations.
+fidelity metrics, random unitary generation, and other utilities.
+PyTorch tensor-based implementation supporting batched operations.
 """
 
 from __future__ import annotations
@@ -28,6 +28,7 @@ def get_device(device: str | torch.device | None = None) -> torch.device:
     Returns
     -------
     torch.device
+        The selected device.
     """
     if device is None:
         device = "cuda" if torch.cuda.is_available() else "cpu"
@@ -41,8 +42,7 @@ def get_device(device: str | torch.device | None = None) -> torch.device:
 def sinkhorn(
     U: torch.Tensor, tol: float = 1e-6, max_iter: int = 1000
 ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
-    """
-    Normalize a (batch of) positive tensors using the Sinkhorn–Knopp algorithm.
+    """Normalize a (batch of) positive tensors using the Sinkhorn–Knopp algorithm.
 
     The algorithm iteratively rescales the rows and columns of each tensor
     to make it approximately doubly stochastic (rows and columns sum to 1).
@@ -105,8 +105,7 @@ def sinkhorn(
 
 
 def amplitude_fidelity(U_target: torch.Tensor, U_exp: torch.Tensor) -> torch.Tensor:
-    """
-    Calculate the amplitude fidelity between two complex tensors.
+    """Calculate the amplitude fidelity between two complex tensors.
 
     This metric evaluates the similarity between the magnitudes of the
     tensor elements, ignoring phase differences. It is useful when only
@@ -129,8 +128,7 @@ def amplitude_fidelity(U_target: torch.Tensor, U_exp: torch.Tensor) -> torch.Ten
 
 
 def fidelity(U_target: torch.Tensor, U_exp: torch.Tensor) -> torch.Tensor:
-    """
-    Calculate the fidelity between two complex unitary tensors.
+    """Calculate the fidelity between two complex unitary tensors.
 
     The fidelity is defined as the normalized absolute trace of the
     overlap between the target and experimental tensors:
@@ -172,8 +170,7 @@ def fidelity(U_target: torch.Tensor, U_exp: torch.Tensor) -> torch.Tensor:
 
 
 def make_real_border(U: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
-    """
-    Make a unitary tensor or batch of tensors "real-bordered".
+    """Make a unitary tensor or batch of tensors "real-bordered".
 
     Calculates the diagonal unitaries D_left and D_right such that
     R = D_left @ U @ D_right has entirely real elements on its first row
@@ -216,8 +213,8 @@ def get_haar_unitary(
     dtype: torch.dtype = torch.float64,
     seed: int | None = None,
 ) -> torch.Tensor:
-    """
-    Generate a batch of Haar-distributed unitary tensors using QR decomposition.
+    """Generate a batch of Haar-distributed unitary tensors using QR decomposition.
+
     This avoids Python loops by leveraging PyTorch's vectorized QR.
 
     Parameters
@@ -229,10 +226,10 @@ def get_haar_unitary(
     device : torch.device, optional
         The device to initialize the tensors on.
     dtype : torch.dtype, optional
-        The data type (real) used for the unitary. Deafult is torch.float64.
+        The data type (real) used for the unitary. Default is torch.float64.
     seed : int, optional
         The seed for the generation of random Haar matrices.
-        Default seed is None, no seed is applied, the unitaries changes at each function call.
+        Default seed is None, no seed is applied, the unitaries change at each function call.
 
     Returns
     -------

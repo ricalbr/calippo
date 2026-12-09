@@ -1,6 +1,4 @@
 """
-@author: Andrea Crespi, Francesco Ceccarelli, Riccardo Albiero
-
 Bell digital twin model for Universal Photonic Processors (UPP).
 
 This module implements the photonic processor digital twin based on the
@@ -24,8 +22,7 @@ from calippo.models.base import Mesh
 
 
 class Bell(Mesh):
-    """
-    A photonic processor built according to the Bell rectangular mesh scheme
+    """A photonic processor built according to the Bell rectangular mesh scheme
     (Bell et al., APL Photonics 6.7, 2021: 070804).
 
     Supports batched propagation and unitary decomposition with optional
@@ -52,9 +49,8 @@ class Bell(Mesh):
     """
 
     @staticmethod
-    def bell_xtalk_sign(n_modes: int, dtype: torch.dtype = torch.int8) -> torch.Tensor:
-        """
-        Sign matrix of the thermal cross-talk of a Bell mesh with ``n_modes`` modes.
+    def _xtalk_sign(n_modes: int, dtype: torch.dtype = torch.int8) -> torch.Tensor:
+        """Sign matrix of the thermal cross-talk of a Bell mesh with ``n_modes`` modes.
 
         Phase shifters are arranged in ``n_modes`` columns (layers), each with
         ``n_modes - 1`` shifter slots:
@@ -77,7 +73,8 @@ class Bell(Mesh):
         n_modes : int
             Number of optical modes (>= 2).
         dtype : torch.dtype, optional
-            Output dtype. Default is torch.int8; use torch.float64/torch.float32 to multiply directly with the model parameters.
+            Output dtype. Default is torch.int8; use torch.float64/torch.float32
+            to multiply directly with the model parameters.
 
         Returns
         -------
@@ -117,25 +114,24 @@ class Bell(Mesh):
 
     @staticmethod
     def make_remap(n_modes: int, dtype: torch.dtype = torch.int64) -> torch.Tensor:
-        """
-        Generate the remapping matrix for the Clements -> Bell/Walmsley
+        """Generate the remapping matrix for the Clements -> Bell/Walmsley
         phase ordering, fully generalized for any even n_modes >= 2.
 
-        Parameters:
-        -----------
+        Parameters
+        ----------
         n_modes : int
             Number of optical modes (must be even).
         dtype : torch.dtype, optional
             Output dtype. Default is torch.int64.
 
-        Returns:
-        --------
+        Returns
+        -------
         torch.Tensor
             Integer remapping tensor with shape (n_phases, n_phases), where
             n_phases = n_modes * (n_modes - 1).
 
-        Raises:
-        -------
+        Raises
+        ------
         ValueError
             If ``n_modes`` is less than 2 or is not an even integer.
         """
@@ -188,30 +184,16 @@ class Bell(Mesh):
 
         return remap
 
-    def _generate_xtalk_sign(self) -> torch.Tensor:
-        """
-        Generate the cross-talk sign matrix for the Bell architecture,
-        encoding which phases and cross-talk elements are physically implemented
-        and their interaction signs.
-
-        Returns
-        -------
-        torch.Tensor
-            A tensor of shape ``(n_phases, n_phases)`` with entries in ``{-1, 0, +1}``.
-        """
-        return self.bell_xtalk_sign(self.n_modes, dtype=self.dtype)
-
     @property
     def n_mixing_layers(self) -> int:
         return self.n_modes + 1  # Number of mixing layers (EXCLUDING the phase blocks)
 
     @property
     def architecture(self) -> str:
-        return "bell"
+        return "Bell"
 
     def _build_mixing_structure(self) -> None:
-        """
-        Precompute constant lookup buffers used by ``_compute_mixing_layer`` and
+        """Precompute constant lookup buffers used by ``_compute_mixing_layer`` and
         ``phases_from_U``:
 
         - ``_mix_const`` / ``_mix_index`` (via ``super()``): flattened representation of the ``N`` column
@@ -225,8 +207,7 @@ class Bell(Mesh):
         self.register_buffer("_remap_matrix", remap_matrix, persistent=False)
 
     def _compute_mixing_layer(self) -> torch.Tensor:
-        """
-        Generate the static mixing layers (directional couplers) for the Bell
+        """Generate the static mixing layers (directional couplers) for the Bell
         architecture from the coupler angles ``self.sigma``. Phase shift layers
         are excluded.
 
@@ -247,8 +228,7 @@ class Bell(Mesh):
         return torch.cat([C[:1], torch.bmm(C[1:], C[:-1]), C[-1:]], dim=0)
 
     def _propagate(self, phases: torch.Tensor) -> torch.Tensor:
-        """
-        Propagate light through the Bell mesh given phases of shape ``(B, n_phases)``,
+        """Propagate light through the Bell mesh given phases of shape ``(B, n_phases)``,
         returning a ``(B, N, N)`` view.
 
         All ``N`` phase screens are built in a single vectorized step, and the batch
@@ -282,8 +262,7 @@ class Bell(Mesh):
         verbose: bool = False,
         **kwargs,
     ) -> torch.Tensor:
-        """
-        Decompose a target unitary matrix into the phases of the Bell mesh.
+        """Decompose a target unitary matrix into the phases of the Bell mesh.
 
         Computes the Clements phases via analytical decomposition (accounting for
         beam-splitter splitting angles ``self.sigma``) and maps them onto the Bell

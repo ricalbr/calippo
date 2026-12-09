@@ -130,7 +130,68 @@ class Mesh(ClementsDecompositionMixin, torch.nn.Module, ABC):
             unbalanced_beam_splitters=self.unbalanced_beam_splitters,
             device=self.device,
             dtype=self.dtype,
+            xtalk_nz=int(self.xtalk_mask.sum().item()),
         )
+
+    @property
+    def training_parameters(self) -> int:
+        """
+        Count the number of trainable parameters based on model configuration.
+
+        This accounts for:
+        - static_phases: only used (masked) phases are trainable
+        - xtalk: all non-zero elements in the mask
+        - nl_factor: used phases when non_linear is True
+        - sigma: half the phases when unbalanced_beam_splitters is True
+
+        Returns
+        -------
+        int
+            Total number of trainable parameters.
+        """
+        count = 0
+        # static_phases: only used (masked) phases are trainable
+        count += self.static_phases_mask.sum().item()
+        # xtalk: all non-zero elements in the mask
+        count += self.xtalk_mask.sum().item()
+        # nl_factor: used phases when non_linear
+        if self.non_linear:
+            count += self.static_phases_mask.sum().item()
+        # sigma: half the phases when unbalanced_beam_splitters
+        if self.unbalanced_beam_splitters:
+            count += self.n_phases // 2
+        return count
+
+    def _generate_xtalk_sign(self) -> torch.Tensor:
+        """Generate the cross-talk sign matrix for the mesh architecture,
+        encoding which phases and cross-talk elements are physically implemented
+        and their interaction signs.
+
+        Returns
+        -------
+        torch.Tensor
+            A tensor of shape ``(n_phases, n_phases)`` with entries in ``{-1, 0, +1}``.
+        """
+        return self._xtalk_sign(self.n_modes, dtype=self.dtype)
+
+    @staticmethod
+    @abstractmethod
+    def _xtalk_sign(n_modes: int, dtype: torch.dtype) -> torch.Tensor:
+        """Generate the cross-talk sign matrix for the specific architecture.
+
+        Parameters
+        ----------
+        n_modes : int
+            Number of optical modes.
+        dtype : torch.dtype
+            Output data type.
+
+        Returns
+        -------
+        torch.Tensor
+            A tensor of shape ``(n_phases, n_phases)`` with entries in ``{-1, 0, +1}``.
+        """
+        pass
 
     @property
     def device(self) -> torch.device:
@@ -141,10 +202,6 @@ class Mesh(ClementsDecompositionMixin, torch.nn.Module, ABC):
     @abstractmethod
     def architecture(self) -> str:
         """Architecture name (e.g., 'bell', 'clements')."""
-        pass
-
-    @abstractmethod
-    def _generate_xtalk_sign(self) -> torch.Tensor:
         pass
 
     def _generate_masks(self) -> tuple[torch.Tensor, torch.Tensor]:

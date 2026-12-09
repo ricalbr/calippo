@@ -1,6 +1,4 @@
 """
-@author: Andrea Crespi, Francesco Ceccarelli, Riccardo Albiero
-
 Analytical unitary decomposition for Universal Photonic Processors (UPP).
 
 This module provides 2x2 Mach-Zehnder Interferometer (MZI) matrix primitives
@@ -29,16 +27,20 @@ _COMPLEX_OF = {torch.float32: torch.complex64, torch.float64: torch.complex128}
 
 @dataclasses.dataclass
 class MZIOp:
-    """
-    One batched MZI operation
+    """One batched MZI operation.
 
     Attributes
     ----------
-    index : index of the MZI in the rectangular mesh (column-wise, MZI0 is the top-left one)
-    m, n  : column indices of the 2×2 block  (m = n-1)
-    theta : internal (splitting) phase, shape (B,)
-    phi   : external phase, shape (B,)
-    sigma    : splitting ratio of the beam splitters, shape (B,). Deafult is balanced operation, sigma = pi/4
+    index : int
+        Index of the MZI in the rectangular mesh (column-wise, MZI0 is the top-left one).
+    m, n : int
+        Column indices of the 2x2 block (m = n-1).
+    theta : torch.Tensor, shape (B,)
+        Internal (splitting) phase.
+    phi : torch.Tensor, shape (B,)
+        External phase.
+    sigma : torch.Tensor, shape (B,)
+        Splitting ratio of the beam splitters. Default is balanced operation, sigma = pi/4.
     """
 
     index: int
@@ -56,8 +58,7 @@ class MZIOp:
 
 
 class ClementsDecompositionMixin:
-    """
-    Mixin providing 2x2 MZI matrix primitives and batched analytical Clements
+    """Mixin providing 2x2 MZI matrix primitives and batched analytical Clements
     unitary decomposition for photonic mesh models.
     """
 
@@ -67,7 +68,22 @@ class ClementsDecompositionMixin:
         phi: torch.Tensor,
         sigma: torch.Tensor,
     ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
-        """Compute the four non-trivial complex entries ``(t00, t01, t10, t11)`` of a 2x2 MZI block."""
+        """Compute the four non-trivial complex entries ``(t00, t01, t10, t11)`` of a 2x2 MZI block.
+
+        Parameters
+        ----------
+        theta : torch.Tensor
+            Internal phase angles.
+        phi : torch.Tensor
+            External phase angles.
+        sigma : torch.Tensor
+            Beam splitter angle.
+
+        Returns
+        -------
+        tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]
+            The four complex entries of the 2x2 MZI block.
+        """
         cs = torch.cos(sigma)
         ss = torch.sin(sigma)
         c2 = cs * cs
@@ -97,7 +113,7 @@ class ClementsDecompositionMixin:
     ) -> torch.Tensor:
         """Build a batch ``(B,)`` of ``N x N`` MZI unitary matrices.
 
-        The non-trivial 2×2 block at column/row indices ``(m, n)`` is defined by::
+        The non-trivial 2x2 block at column/row indices ``(m, n)`` is defined by::
 
             T[m,m] = exp(iφ) * (exp(iθ)cos²(σ) - sin²(σ))
             T[m,n] = i * exp(iθ/2) * cos(θ/2) * sin(2σ)
@@ -150,8 +166,7 @@ class ClementsDecompositionMixin:
         sigma: torch.Tensor,
         N: int,
     ) -> torch.Tensor:
-        """
-        Compute the conjugate transpose of an MZI matrix batch.
+        """Compute the conjugate transpose of an MZI matrix batch.
 
         Parameters
         ----------
@@ -189,8 +204,7 @@ class ClementsDecompositionMixin:
     def _phases_null_right(
         row: int, col: int, W: torch.Tensor, sigma: torch.Tensor
     ) -> tuple[torch.Tensor, torch.Tensor]:
-        """
-        Solve for ``(theta, phi)`` such that ``(W @ T^†)[row, col] = 0``.
+        """Solve for ``(theta, phi)`` such that ``(W @ T^†)[row, col] = 0``.
 
         Parameters
         ----------
@@ -237,8 +251,7 @@ class ClementsDecompositionMixin:
     def _phases_null_left(
         row: int, col: int, W: torch.Tensor, sigma: torch.Tensor
     ) -> tuple[torch.Tensor, torch.Tensor]:
-        """
-        Solve for ``(theta, phi)`` such that ``(T @ W)[row + 1, col] = 0``.
+        """Solve for ``(theta, phi)`` such that ``(T @ W)[row + 1, col] = 0``.
 
         Parameters
         ----------
@@ -289,8 +302,7 @@ class ClementsDecompositionMixin:
         theta: torch.Tensor,
         sigma: torch.Tensor,
     ) -> torch.Tensor:
-        """
-        Convert a left MZI op into an equivalent right MZI op by solving for
+        """Convert a left MZI op into an equivalent right MZI op by solving for
         ``phi_new`` such that ``(W @ T(m, n, theta, phi_new)^†)[m, n] = 0``.
 
         Parameters
@@ -332,8 +344,7 @@ class ClementsDecompositionMixin:
         tol: float = 1e-11,
         verbose: bool = False,
     ) -> tuple[torch.Tensor, list[MZIOp]]:
-        """
-        Batched Clements decomposition of a unitary matrix batch.
+        """Batched Clements decomposition of a unitary matrix batch.
 
         Factorises each matrix in the batch as::
 
@@ -465,7 +476,24 @@ class ClementsDecompositionMixin:
         target_infidelity: float = 1e-6,
         verbose: bool = False,
     ) -> torch.Tensor:
-        """Compute canonical Clements phases in ``[0, 2π)`` from a target unitary matrix."""
+        """Compute canonical Clements phases in ``[0, 2π)`` from a target unitary matrix.
+
+        Parameters
+        ----------
+        U_target : torch.Tensor
+            Target unitary matrix. Shape ``(n_modes, n_modes)`` or ``(B, n_modes, n_modes)``.
+        target_infidelity : float, optional
+            Tolerance for the unitarity check during decomposition. Default is ``1e-6``.
+        verbose : bool, optional
+            If True, prints decomposition progress and reachability diagnostics.
+            Default is False.
+
+        Returns
+        -------
+        torch.Tensor
+            Tensor of phases in ``[0, 2π)`` matching the Clements mesh configuration.
+            Shape ``(n_phases,)`` or ``(B, n_phases)``.
+        """
         is_2d = U_target.ndim == 2
         if is_2d:
             U_target = U_target.unsqueeze(0)
