@@ -31,8 +31,9 @@ import pickle
 import time
 import warnings
 from dataclasses import dataclass
-from typing import Any, Callable, Optional
+from typing import Callable, Optional
 
+import matplotlib.figure
 import matplotlib.pyplot as plt
 import numpy as np
 import torch
@@ -110,7 +111,7 @@ def linear_init_parameters(
     Precondition `static_phases` and `xtalk` on (I_train -> U_mag_train) with L-BFGS.
     Keeps the current parameters if the fidelity does not improve.
     """
-    dtype, device = model.dtype, model.device
+    dtype = model.dtype
 
     # Constant masks and inputs
     sp_mask = (model.static_phases_mask > 0).to(dtype)
@@ -195,7 +196,7 @@ def state_dict_to_cpu(model):
 def compute_optimal_batch_size(
     n_modes: int,
     train_samples: int,
-    min_batch: int = 256,
+    min_batch: int = 1024,
     max_batch: int = 4096,
     target_updates_per_epoch: int = 30,
     reference_n_modes: int = 6,
@@ -234,11 +235,11 @@ def compute_optimal_batch_size(
     """
     import math
 
-    # Scale 1: parameter count scaling (params ~ n_modes^2, so sqrt(params) ~ n_modes)
+    # parameter count scaling (params ~ n_modes^2, so sqrt(params) ~ n_modes)
     param_scale = n_modes / reference_n_modes
     batch_by_params = reference_batch * param_scale
 
-    # Scale 2: dataset size scaling (target fixed updates/epoch)
+    # dataset size scaling (target fixed updates/epoch)
     batch_by_dataset = max(train_samples // target_updates_per_epoch, min_batch)
 
     # Geometric mean for balanced scaling
@@ -606,6 +607,7 @@ class TrainingPipeline:
 
             # Compute batch size first (needed for LR scaling)
             batch_size = self._resolve_batch_size(self.config.batch_size, self.trainer.model.n_modes, len(i_train))
+            Log.info(f"Training batch size: {batch_size}")
 
             # Scale LR with batch size (linear scaling rule)
             base_lr_finder = 1.48e-3  # reference LR at batch=640
@@ -626,6 +628,7 @@ class TrainingPipeline:
 
             # Compute batch size for resume case
             batch_size = self._resolve_batch_size(self.config.batch_size, self.trainer.model.n_modes, len(i_train))
+            Log.info(f"Training batch size: {batch_size}")
 
         train_loader = DataLoader(i_train, u_train, batch_size=batch_size, shuffle=True, device=i_train.device)
         periodic_fix = True
@@ -635,6 +638,7 @@ class TrainingPipeline:
         best_loss = float('inf')
         epochs_no_improve = 0
         escape_attempts = 0
+        epoch = -1
         start_time = time.perf_counter()
 
         for epoch in range(self.config.max_epochs):
@@ -919,7 +923,7 @@ class TrainingPipeline:
 
         return checkpoint["epoch"]
 
-    def plot_training_results(self, save_path: str | None = None, show: bool = False) -> plt.Figure:
+    def plot_training_results(self, save_path: str | None = None, show: bool = False) -> matplotlib.figure.Figure:
         """
         Plot training loss, test and train fidelity, target fidelity, and learning rate.
 
@@ -986,7 +990,6 @@ def load_data(
     data_filepath: str | pathlib.Path,
     train_ratio: float = 0.8,
     device: str | torch.device | None = None,
-    batch_size: int | None = 0,
 ) -> tuple[tuple[torch.Tensor, torch.Tensor], tuple[torch.Tensor, torch.Tensor]]:
     """Load experimental data from disk.
 
@@ -999,8 +1002,6 @@ def load_data(
     device : str or torch.device, optional
         Device on which parameters and buffers are stored. If None (default),
         CUDA is used when available, otherwise the CPU.
-    batch_size : int, default=0
-        Mini-batch size for training (for logging purposes).
 
     Returns
     -------
@@ -1024,8 +1025,7 @@ def load_data(
     u_th, *_ = make_real_border(u_th)
     u_exp = torch.sqrt(sinkhorn(u_exp)[0]).abs()
     baseline = amplitude_fidelity(u_th.abs(), u_exp).mean().item()
-    batch_size = batch_size or compute_optimal_batch_size(u_th.shape[0], n_train)
-    Log.data_loaded(total_samples, n_train, n_test, baseline, batch_size)
+    Log.data_loaded(total_samples, n_train, n_test, baseline)
 
     return (
         (currents[:n_train].to(device), u_exp[:n_train].to(device)),
@@ -1096,7 +1096,7 @@ if __name__ == "__main__":
     data_dir = root_dir / "data" / "synthetic_datasets"
     cal_dir = root_dir / "data" / "synthetic_calibrations"
 
-    n_modes = 12
+    n_modes = 20
     arch = "bell"
     datapath = data_dir / f"{arch.upper()}{n_modes}" / "dataset.pkl"
     # datapath = data_dir / f"{arch}_{n_modes}modes_random_data.pkl"
@@ -1109,16 +1109,15 @@ if __name__ == "__main__":
         non_linear=True,
         unbalanced_beam_splitters=True,
         device=device,
-        dtype=torch.float64,
+        dtype=torch.float32,
     )
-    cfg = TrainingConfig(batch_size=1000)
+    cfg = TrainingConfig()
 
     # Data Loading
     train_bundle, test_bundle = load_data(
         data_filepath=datapath,
         train_ratio=cfg.train_ratio,
         device=device,
-        batch_size=cfg.batch_size,
     )
 
     # Training
