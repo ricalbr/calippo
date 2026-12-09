@@ -5,12 +5,14 @@ Clean, colorful output with structured formatting.
 
 import sys
 from dataclasses import dataclass
+
 import torch
 
 
 @dataclass
 class TrainMetrics:
     """Container for training metrics at evaluation checkpoints."""
+
     epoch: int
     lr: float
     train_fid: float
@@ -22,6 +24,7 @@ class TrainMetrics:
 # ─── ANSI Color Codes ───
 class _C:
     """ANSI color codes for terminal output."""
+
     RESET = "\033[0m"
     BOLD = "\033[1m"
     DIM = "\033[2m"
@@ -71,17 +74,21 @@ def _color(text: str, *codes: str) -> str:
 # Max tag length for alignment after ]
 _MAX_TAG_LEN = 7  # XT-FIX is 6, ERROR is 5, so 7 covers all
 
+
 def _make_tag(name: str, color: str) -> str:
     """Create a tag (no padding, just [NAME])."""
     return _color(f"[{name}]", color, _C.BOLD)
+
 
 def _tag_with_pad(tag: str) -> str:
     """Add padding after tag for horizontal alignment."""
     # Calculate visible length of tag (strip ANSI codes)
     import re
+
     visible = re.sub(r'\033\[[0-9;]*m', '', tag)
     pad = _MAX_TAG_LEN - len(visible) + 2  # +2 for brackets
     return tag + " " * pad
+
 
 TAG_INFO = _make_tag("INFO", _C.BLUE)
 TAG_OK = _make_tag("OK", _C.GREEN)
@@ -135,7 +142,9 @@ class Log:
             loss_str = f"{m.loss:.2e}"
             time_str = f"{m.time_per_epoch_ms:.1f}ms"
 
-        print(f"  {epoch_str}  lr={lr_str}  train={train_fid_str}  test={test_fid_str}  loss={loss_str}  {time_str}/epoch")
+        print(
+            f"  {epoch_str}  lr={lr_str}  train={train_fid_str}  test={test_fid_str}  loss={loss_str}  {time_str}/epoch"
+        )
 
     # ─── Standout Events (indented, tagged, colorful) ───
 
@@ -149,8 +158,8 @@ class Log:
     @staticmethod
     def curriculum(component: str, threshold: float) -> None:
         """Curriculum learning unfreeze event."""
-        comp_str = _color(component, _C.BOLD) if _C.enabled() else component
-        thresh_str = _color(f"{threshold:.3f}", _C.BRIGHT_CYAN) if _C.enabled() else f"{threshold:.3f}"
+        comp_str = component
+        thresh_str = f"{threshold:.3f}"
         print(f"  {_tag_with_pad(TAG_CURR)} unfreezing {comp_str} (test fidelity > {thresh_str})")
 
     @staticmethod
@@ -166,13 +175,19 @@ class Log:
             train_str = _color(f"{train_fid:.6f}", _C.GREEN) if _C.enabled() else f"{train_fid:.6f}"
             test_str = _color(f"{test_fid:.6f}", _C.BRIGHT_GREEN) if _C.enabled() else f"{test_fid:.6f}"
             loss_str = _color(f"{loss:.2e}", _C.DIM) if _C.enabled() else f"{loss:.2e}"
-            print(f"    {_tag_with_pad(TAG_LBFGS)} iter {iter_str}: train={train_str}  test={test_str}  loss={loss_str}")
+            print(
+                f"    {_tag_with_pad(TAG_LBFGS)} iter {iter_str}: train={train_str}  test={test_str}  loss={loss_str}"
+            )
 
     @staticmethod
     def lbfgs_done(loss: float, test_fid: float) -> None:
         """L-BFGS phase completion."""
         loss_str = _color(f"{loss:.2e}", _C.DIM) if _C.enabled() else f"{loss:.2e}"
-        test_str = _color(f"{test_fid:.5f}", _C.BRIGHT_GREEN if test_fid > 0.99 else _C.GREEN) if _C.enabled() else f"{test_fid:.5f}"
+        test_str = (
+            _color(f"{test_fid:.5f}", _C.BRIGHT_GREEN if test_fid > 0.99 else _C.GREEN)
+            if _C.enabled()
+            else f"{test_fid:.5f}"
+        )
         print(f"  {_tag_with_pad(TAG_LBFGS)} done → loss={loss_str}  test={test_str}")
 
     @staticmethod
@@ -194,7 +209,11 @@ class Log:
     def start_complete(start_idx: int, best_fid: float) -> None:
         """Multi-start completion."""
         idx_str = _color(str(start_idx), _C.BOLD) if _C.enabled() else str(start_idx)
-        fid_str = _color(f"{best_fid:.5f}", _C.BRIGHT_GREEN if best_fid > 0.99 else _C.GREEN) if _C.enabled() else f"{best_fid:.5f}"
+        fid_str = (
+            _color(f"{best_fid:.5f}", _C.BRIGHT_GREEN if best_fid > 0.99 else _C.GREEN)
+            if _C.enabled()
+            else f"{best_fid:.5f}"
+        )
         print(f"  {_tag_with_pad(TAG_OK)} Start {idx_str} complete — best test fidelity: {fid_str}")
 
     @staticmethod
@@ -224,6 +243,7 @@ class Log:
         """Checkpoint saved."""
         # Show only filename for brevity
         import pathlib
+
         name = pathlib.Path(path).name
         name_str = _color(name, _C.BRIGHT_BLUE) if _C.enabled() else name
         print(f"  {_tag_with_pad(TAG_CKPT)} saved: {name_str}")
@@ -237,18 +257,38 @@ class Log:
     @staticmethod
     def lr_found(lr: float) -> None:
         """LR finder result."""
-        lr_str = _color(f"{lr:.3e}", _C.BRIGHT_YELLOW, _C.BOLD) if _C.enabled() else f"{lr:.3e}"
+        lr_str = f"{lr:.3e}"
         print(f"  {_tag_with_pad(TAG_LR)} optimal LR = {lr_str}")
 
     @staticmethod
     def lr_change(old_lr: float, new_lr: float, reason: str = "") -> None:
         """LR scheduler change."""
-        old_str = _color(f"{old_lr:.2e}", _C.DIM) if _C.enabled() else f"{old_lr:.2e}"
-        new_str = _color(f"{new_lr:.2e}", _C.BRIGHT_YELLOW, _C.BOLD) if _C.enabled() else f"{new_lr:.2e}"
+        old_str = f"{old_lr:.2e}"
+        new_str = f"{new_lr:.2e}"
         reason_str = f" ({reason})" if reason else ""
         print(f"  {_tag_with_pad(TAG_LR)} {old_str} → {new_str}{reason_str}")
 
     # ─── Initialization Info ───
+
+    @staticmethod
+    def _compute_xtalk_nz(architecture: str, n_modes: int) -> int:
+        """Compute exact number of non-zero cross-talk elements for a given architecture."""
+        N = n_modes
+        arch = architecture.lower()
+        if arch == "bell":
+            # Bell: block-diagonal with N blocks of (N-1)x(N-1)
+            # First column: N/2 shifters, Last column: N/2 - 1 shifters, Interior: (N-2) columns with N-1 shifters
+            first_col = (N // 2) ** 2
+            last_col = (N // 2 - 1) ** 2
+            interior = (N - 2) * (N - 1) ** 2
+            return first_col + last_col + interior
+        elif arch == "clements":
+            # Clements: complex structure, use approximate upper bound
+            # This is a rough approximation - actual count varies
+            return N * (N - 1) * N // 2
+        else:
+            # Generic approximation
+            return N * (N - 1) * N // 2
 
     @staticmethod
     def model_summary(
@@ -260,12 +300,15 @@ class Log:
         unbalanced_beam_splitters: bool,
         device: torch.device,
         dtype: torch.dtype,
+        xtalk_nz: int | None = None,
     ) -> None:
         """Model architecture summary in a box (no colors, bold only)."""
         # Calculate total trainable params
-        xtalk_nz = n_modes * (n_modes - 1) * n_modes // 2  # approximate
+        if xtalk_nz is None:
+            # Fallback: compute exact xtalk non-zero count per architecture
+            xtalk_nz = Log._compute_xtalk_nz(architecture, n_modes)
         nl_params = n_used if non_linear else 0
-        sigma_params = n_modes // 2 if unbalanced_beam_splitters else 0
+        sigma_params = n_phases // 2 if unbalanced_beam_splitters else 0
         total_params = n_used + xtalk_nz + nl_params + sigma_params
 
         # Box drawing characters
@@ -283,14 +326,28 @@ class Log:
         # Fixed-width label and value columns for perfect alignment
         label_w = 20
         val_w = 8
+
+        def _fmt_dtype(dt):
+            if dt == torch.float64 or dt == torch.double:
+                return "float64", "(Double)"
+            elif dt == torch.float32 or dt == torch.float:
+                return "float32", "(Float)"
+            return str(dt).replace("torch.", ""), ""
+
+        dtype_val, dtype_status = _fmt_dtype(dtype)
+        # Right-align dtype value to val_w+1 (9 chars) so "(Double)" aligns with "(Enabled)" at same column
+        # Non-linear value: 8 chars + 3 spaces = paren at col 36
+        # Dtype value: 9 chars + 3 spaces = paren at col 36
+        dtype_val_aligned = dtype_val.rjust(val_w)
+
         content = [
             f"  {_color('Modes'.ljust(label_w), _C.BOLD)}: {_color(str(n_modes).rjust(val_w), _C.BOLD)}",
             f"  {_color('Phases'.ljust(label_w), _C.BOLD)}: {_color(f'{n_used}/{n_phases}'.rjust(val_w), _C.BOLD)}",
             f"  {_color('Total Params'.ljust(label_w), _C.BOLD)}: {_color(str(total_params).rjust(val_w), _C.BOLD)}",
-            f"  {_color('Non-linear'.ljust(label_w), _C.BOLD)}: {_color(str(nl_params).rjust(val_w), _C.BOLD)}  {nl_status}",
-            f"  {_color('Sigma'.ljust(label_w), _C.BOLD)}: {_color(str(sigma_params).rjust(val_w), _C.BOLD)}  {sigma_status}",
-            f"  {_color('Device'.ljust(label_w))}: {str(device)}",
-            f"  {_color('Dtype'.ljust(label_w))}: {str(dtype)}",
+            f"  {_color('Non-linear'.ljust(label_w), _C.BOLD)}: {_color(str(nl_params).rjust(val_w), _C.BOLD)}   {nl_status}",
+            f"  {_color('Sigma'.ljust(label_w), _C.BOLD)}: {_color(str(sigma_params).rjust(val_w), _C.BOLD)}   {sigma_status}",
+            f"  {_color('Device'.ljust(label_w))}: {str(device).rjust(val_w)}",
+            f"  {_color('Dtype'.ljust(label_w))}: {dtype_val_aligned}    {dtype_status}",
         ]
 
         # Calculate width
@@ -319,24 +376,27 @@ class Log:
         print(f"  {bl + h * (width + 2) + br}\n")
 
     @staticmethod
-    def data_loaded(total: int, n_train: int, n_test: int, baseline: float, batch_size: int = 0) -> None:
+    def data_loaded(total: int, n_train: int, n_test: int, baseline: float, batch_size: int | None = None) -> None:
         """Dataset loaded info in tabular format (no graphic elements)."""
         base_color = _C.YELLOW if baseline < 0.85 else _C.GREEN
         fid_str = _color(f"{baseline:.4f}", base_color) if _C.enabled() else f"{baseline:.4f}"
-        print(f"  {_tag_with_pad(TAG_DATA)} train samples : {n_train}")
-        print(f"  {_tag_with_pad(TAG_DATA)} test samples  : {n_test}")
-        print(f"  {_tag_with_pad(TAG_DATA)} batch size    : {batch_size if batch_size > 0 else 'N/A'}")
-        print(f"  {_tag_with_pad(TAG_DATA)} baseline fid. : {fid_str}")
+        print(f"  {_tag_with_pad(TAG_DATA)} Train samples : {n_train}")
+        print(f"  {_tag_with_pad(TAG_DATA)} Test samples  : {n_test}")
+        if batch_size is not None:
+            print(f"  {_tag_with_pad(TAG_DATA)} Batch size    : {batch_size}")
+        print(f"  {_tag_with_pad(TAG_DATA)} Baseline Fid. : {fid_str}")
 
     @staticmethod
     def begin_training() -> None:
         """Print training start header."""
-        print(f"\n  {_tag_with_pad(TAG_INFO)} Begin Training\n")
+        # Match epoch line length: 80 chars total, prefix is 26 chars
+        print(f"\n  {_tag_with_pad(TAG_INFO)} Begin Training")
 
     @staticmethod
     def cal_export(path: str) -> None:
         """Calibration exported."""
         import pathlib
+
         name = pathlib.Path(path).name
         name_str = _color(name, _C.BRIGHT_BLUE) if _C.enabled() else name
         print(f"  {_tag_with_pad(TAG_CKPT)} calibration exported: {name_str}")
@@ -345,6 +405,7 @@ class Log:
     def cal_loaded(path: str) -> None:
         """Calibration loaded."""
         import pathlib
+
         name = pathlib.Path(path).name
         name_str = _color(name, _C.BRIGHT_BLUE) if _C.enabled() else name
         print(f"  {_tag_with_pad(TAG_CKPT)} calibration loaded: {name_str}")
