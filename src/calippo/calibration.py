@@ -101,15 +101,26 @@ class TrainingConfig:
         Mini-batch size. None = auto-compute optimal, 0 = full batch, >0 = use value.
     use_hybrid_training : bool, default=False
         If True, switch to full batch after initial phase (deprecated).
+    lr_ref_n_modes : int, default=6
+        Reference number of modes for LR scaling.
+    lr_ref_params : int, default=178
+        Reference training parameter count at lr_ref_n_modes.
+    lr_ref_batch : int, default=640
+        Reference batch size for LR scaling.
+    lr_ref_base : float, default=1.48e-3
+        Base LR for static_phases group at reference config.
+    batch_ref_params : int, default=178
+        Reference parameter count for batch size scaling.
+    batch_ref_size : int, default=1000
+        Reference batch size at batch_ref_params.
     """
 
     # Multi-Start Params
     train_ratio: float = 0.8
     current_2pi: float = 10.0
     target_fidelity: float = 0.99999
-    num_starts: int = 10
-    max_epochs: int = 1_000_000
-    check_interval: int = 250
+    max_epochs: int = 500_000
+    check_interval: int = 25
 
     # Stagnation & Escape Params
     escape_patience: int = 500
@@ -138,6 +149,17 @@ class TrainingConfig:
     seed: int = 42
     batch_size: int | None = None
     use_hybrid_training: bool = False
+
+    # LR scaling reference (for n_modes-adaptive LR computation)
+    # These define the "reference model" at which base_lr_ref applies
+    lr_ref_n_modes: int = 6
+    lr_ref_params: int = 178  # training_parameters at lr_ref_n_modes (N=6 Bell)
+    lr_ref_batch: int = 640
+    lr_ref_base: float = 1.48e-3  # base LR for static_phases group at reference
+
+    # Batch size scaling reference
+    batch_ref_params: int = 178
+    batch_ref_size: int = 1000
 
 
 def linear_init_parameters(
@@ -297,12 +319,21 @@ def lr_finder(
     best_loss = math.inf
 
     model.train()
-    for _ in range(steps):
+    # Progress bar - match Log.info indentation (no tag, just spacing)
+    bar_width = 30
+    for step in range(steps):
+        pct = (step + 1) / steps
+        filled = int(bar_width * pct)
+        bar = "█" * filled + "░" * (bar_width - filled)
+        current_lr = optimizer.param_groups[0]["lr"]
+        print(f"\r{" "*12}LR finder: [{bar}] {pct*100:5.1f}%  lr={current_lr:.2e}", end="", flush=True)
+
         optimizer.zero_grad()
         loss = criterion(model(i_train), u_target_train)
         loss_val = loss.item()
 
         if loss_val > 10 * best_loss or torch.isnan(loss):
+            print()  # Newline after early exit
             break
 
         best_loss = min(best_loss, loss_val)
@@ -315,6 +346,7 @@ def lr_finder(
         losses.append(loss_val)
         for pg in optimizer.param_groups:
             pg["lr"] *= mult
+    print()  # Final newline
 
     loss_grads = np.gradient(losses)
     rising = np.flatnonzero(loss_grads[5:] > 0)
@@ -329,6 +361,102 @@ def lr_finder(
     optimizer.load_state_dict(initial_optim)
 
     return optimal_lr
+
+
+def estimate_lr_batch_references(
+    model,
+    i_train: torch.Tensor,
+    u_train: torch.Tensor,
+    probe_steps: int = 10,
+    probe_batch: int = 128,
+) -> tuple[float, int]:
+    """Estimate reference LR and batch size from model/data using gradient probes.
+
+    This avoids hardcoded reference values by measuring:
+    - Gradient norm scale (for LR reference)
+    - Gradient noise scale (for batch size reference)
+
+    Parameters
+    ----------
+    model : Mesh
+        Photonic processor model.
+    i_train : torch.Tensor
+        Training input currents.
+    u_train : torch.Tensor
+        Training target unitaries.
+    probe_steps : int, default=10
+        Number of probe steps for gradient estimation.
+    probe_batch : int, default=128
+        Batch size for probe (small for speed).
+
+    Returns
+    -------
+    tuple[float, int]
+        (lr_ref_base, batch_ref_size) - base LR for static_phases group at 1k params,
+        and reference batch size at 1k params.
+    """
+    n_params = model.training_parameters
+    criterion = torch.nn.MSELoss()
+
+    # Use a small probe batch
+    probe_n = min(probe_batch, len(i_train))
+    i_probe = i_train[:probe_n]
+    u_probe = u_train[:probe_n]
+
+    # Temporarily enable all params for gradient probe
+    orig_requires_grad = {}
+    for name, param in model.named_parameters():
+        orig_requires_grad[name] = param.requires_grad
+        param.requires_grad = True
+
+    model.train()
+    optimizer = torch.optim.SGD(model.parameters(), lr=1.0)  # dummy LR
+
+    grad_norms = []
+    grad_vars = []
+
+    for _ in range(probe_steps):
+        optimizer.zero_grad()
+        pred = model(i_probe)
+        loss = criterion(pred, u_probe)
+        loss.backward()
+
+        # Collect gradient stats for static_phases (base group)
+        with torch.no_grad():
+            for name, param in model.named_parameters():
+                if name == "static_phases" and param.grad is not None:
+                    g = param.grad.flatten()
+                    grad_norms.append(g.norm().item())
+                    grad_vars.append(g.var().item())
+                    break
+
+    # Restore requires_grad
+    for name, param in model.named_parameters():
+        param.requires_grad = orig_requires_grad.get(name, False)
+
+    if not grad_norms:
+        # Fallback to defaults
+        return 1.48e-3, 1000
+
+    # Estimate Lipschitz constant from gradient norm
+    # LR ~ 1 / L where L ~ avg_grad_norm / loss_scale
+    avg_grad_norm = np.mean(grad_norms)
+    loss_scale = criterion(model(i_probe), u_probe).item()
+    L_est = avg_grad_norm / max(loss_scale, 1e-8)
+    lr_ref_base = 1.0 / max(L_est * 10, 1e-3)  # conservative factor
+
+    # Estimate gradient noise scale: B_opt ~ (grad_var / grad_mean^2) * |g|
+    # Simplified: noise_scale = variance / mean^2
+    avg_grad_var = np.mean(grad_vars)
+    noise_scale = avg_grad_var / max(avg_grad_norm ** 2, 1e-12)
+    # Batch ref scales with noise_scale * n_params (empirical)
+    batch_ref_size = int(1000 * noise_scale * (n_params / 1000))
+
+    # Clamp to reasonable ranges
+    lr_ref_base = float(np.clip(lr_ref_base, 1e-4, 1e-1))
+    batch_ref_size = int(np.clip(batch_ref_size, 100, 5000))
+
+    return lr_ref_base, batch_ref_size
 
 
 def reinitialize_model_parameters(model, current_2pi: float) -> None:
@@ -539,22 +667,25 @@ class TrainingPipeline:
         if not resume_from:
             linear_init_parameters(self.trainer.model, i_train, u_train)
 
-            # Re-init and Find LR
-            reinitialize_model_parameters(self.trainer.model, self.config.current_2pi)  # TODO: improve here
+            # Re-init model for multi-start (add small noise to linear init)
+            # TODO: replace full reinitialize with small perturbation
+            reinitialize_model_parameters(self.trainer.model, self.config.current_2pi)
 
             # Inline batch size computation (from loader or auto-compute)
             batch_size = getattr(loader, 'batch_size', None) or getattr(train_loader, 'batch_size', None)
             if batch_size is None:
                 n_params = self.trainer.model.training_parameters
-                reference_params = 178
-                param_scale = (n_params / reference_params) ** 0.5  # sqrt scaling
-                batch_size = max(int(1000 * param_scale), len(i_train) // 30, 256)
+                param_scale = (n_params / self.config.batch_ref_params) ** 0.5  # sqrt scaling
+                batch_size = max(int(self.config.batch_ref_size * param_scale), len(i_train) // 30, 256)
                 batch_size = min(batch_size, 2048, len(i_train))
             Log.info(f"Batch size    : {batch_size}")
 
             # Inline LR computation: base_lr ~ 1/sqrt(n_params), scaled by batch_size
+            # Formula: lr = lr_ref_base * sqrt(lr_ref_params / n_params) * (batch_size / lr_ref_batch)
             n_params = self.trainer.model.training_parameters
-            init_lr = 1.48e-3 * math.sqrt(178 / n_params) * (batch_size / 640)
+            init_lr = (self.config.lr_ref_base
+                       * math.sqrt(self.config.lr_ref_params / n_params)
+                       * (batch_size / self.config.lr_ref_batch))
 
             self.trainer.init_optimizer(init_lr)
 
@@ -563,6 +694,7 @@ class TrainingPipeline:
             i_batch = i_train[:lr_finder_batch]
             u_batch = u_train[:lr_finder_batch]
             assert self.trainer.optimizer is not None
+            Log.info("Computing optimal learning rate...")
             opt_lr = lr_finder(
                 model=self.trainer.model,
                 optimizer=self.trainer.optimizer,
@@ -958,7 +1090,7 @@ if __name__ == "__main__":
     data_dir = root_dir / "data" / "synthetic_datasets"
     cal_dir = root_dir / "data" / "synthetic_calibrations"
 
-    n_modes = 20
+    n_modes = 12
     arch = "bell"
     datapath = data_dir / f"{arch.upper()}{n_modes}" / "dataset.pkl"
     # datapath = data_dir / f"{arch}_{n_modes}modes_random_data.pkl"
