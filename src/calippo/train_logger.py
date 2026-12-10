@@ -122,14 +122,14 @@ TAG_OK = _make_tag("OK", _C.GREEN)
 TAG_WARN = _make_tag("WARN", _C.YELLOW)
 TAG_ERROR = _make_tag("ERROR", _C.RED)
 TAG_XT = _make_tag("XT-FIX", _C.MAGENTA)
-TAG_CURR = _make_tag("CURR", _C.CYAN)
+TAG_CURR = _make_tag("CURR", _C.WHITE)
 TAG_LBFGS = _make_tag("LBFGS", _C.MAGENTA)
 TAG_CKPT = _make_tag("CKPT", _C.BLUE)
 TAG_ESCAPE = _make_tag("ESCAPE", _C.RED)
 TAG_TARGET = _make_tag("TARGET", _C.GREEN)
 TAG_LR = _make_tag("LR", _C.CYAN)
 TAG_MODEL = _make_tag("MODEL", _C.CYAN)
-TAG_DATA = _make_tag("DATA", _C.CYAN)
+TAG_DATA = _make_tag("DATA", _C.WHITE)
 TAG_EPOCH = _make_tag("EPOCH", _C.MAGENTA)
 
 
@@ -144,21 +144,24 @@ class Log:
     @staticmethod
     def epoch(m: TrainMetrics) -> None:
         """Clean one-liner epoch summary."""
-        # Color fidelity only above 99.5%
-        test_fid_str = f"{m.test_fid:.5f}"
-        train_fid_str = f"{m.train_fid:.5f}"
+        test_fid_val = m.test_fid
+        train_fid_val = m.train_fid
+        test_fid_str = f"{test_fid_val:.5f}"
+        train_fid_str = f"{train_fid_val:.5f}"
 
         if _C.enabled():
-            # Highlight fidelity > 99.5% in bright green
-            if m.test_fid > 0.995:
-                test_fid_str = _color(test_fid_str, _C.BRIGHT_GREEN)
-            elif m.test_fid > 0.99:
-                test_fid_str = _color(test_fid_str, _C.GREEN)
+            # 3-layer green: 0.99, 0.995, 0.999 (higher = brighter)
+            def _fid_color(fid_str: str, fid_val: float) -> str:
+                if fid_val >= 0.999:
+                    return _color(fid_str, _C.BRIGHT_GREEN, _C.BOLD)
+                elif fid_val >= 0.995:
+                    return _color(fid_str, _C.BRIGHT_GREEN)
+                elif fid_val >= 0.99:
+                    return _color(fid_str, _C.GREEN)
+                return fid_str
 
-            if m.train_fid > 0.995:
-                train_fid_str = _color(train_fid_str, _C.BRIGHT_GREEN)
-            elif m.train_fid > 0.99:
-                train_fid_str = _color(train_fid_str, _C.GREEN)
+            test_fid_str = _fid_color(test_fid_str, test_fid_val)
+            train_fid_str = _fid_color(train_fid_str, train_fid_val)
 
             epoch_str = _color(f"{m.epoch:<6d}", _C.BOLD)
             loss_str = _color(f"{m.loss:.2e}", _C.WHITE)
@@ -200,8 +203,8 @@ class Log:
         threshold : float
             Test fidelity threshold that triggered the unfreeze.
         """
-        comp_str = component
-        thresh_str = f"{threshold:.3f}"
+        comp_str = _color(component, _C.WHITE) if _C.enabled() else component
+        thresh_str = _color(f"{threshold:.3f}", _C.WHITE) if _C.enabled() else f"{threshold:.3f}"
         print(f"  {_tag_with_pad(TAG_CURR)} unfreezing {comp_str} (test fidelity > {thresh_str})")
 
     @staticmethod
@@ -561,11 +564,21 @@ class Log:
         batch_size : int, optional
             Batch size used for training.
         """
-        fid_str = _color(f"{baseline:.4f}", _C.WHITE, _C.BOLD) if _C.enabled() else f"{baseline:.4f}"
-        print(f"  {_tag_with_pad(TAG_DATA)} Train samples : {n_train}")
-        print(f"  {_tag_with_pad(TAG_DATA)} Test samples  : {n_test}")
+        if _C.enabled():
+            train_str = _color(str(n_train), _C.WHITE)
+            test_str = _color(str(n_test), _C.WHITE)
+            batch_str = _color(str(batch_size), _C.WHITE) if batch_size is not None else None
+            fid_str = _color(f"{baseline:.4f}", _C.WHITE, _C.BOLD)
+        else:
+            train_str = str(n_train)
+            test_str = str(n_test)
+            batch_str = str(batch_size) if batch_size is not None else None
+            fid_str = f"{baseline:.4f}"
+
+        print(f"  {_tag_with_pad(TAG_DATA)} Train samples : {train_str}")
+        print(f"  {_tag_with_pad(TAG_DATA)} Test samples  : {test_str}")
         if batch_size is not None:
-            print(f"  {_tag_with_pad(TAG_DATA)} Batch size    : {batch_size}")
+            print(f"  {_tag_with_pad(TAG_DATA)} Batch size    : {batch_str}")
         print(f"  {_tag_with_pad(TAG_DATA)} Baseline fid. : {fid_str}")
         print()
 
