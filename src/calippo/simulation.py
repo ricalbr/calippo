@@ -140,33 +140,6 @@ def generate_random_currents(model: Mesh, current_ampl: float, batch_size: int |
     return torch.sqrt(torch.rand(batch_size, model.n_phases, device=model.device, dtype=model.dtype)) * current_ampl
 
 
-def _count_trainable_params(model: Mesh) -> int:
-    """Count total trainable parameters in the model.
-
-    Parameters
-    ----------
-    model : Mesh
-        Photonic processor mesh instance.
-
-    Returns
-    -------
-    int
-        Total number of trainable parameters.
-    """
-    count = 0
-    # static_phases: only used (masked) phases are trainable
-    count += int(model.static_phases_mask.sum().item())  # type: ignore[attr-defined]
-    # xtalk: all non-zero elements in the mask
-    count += int(model.xtalk_mask.sum().item())  # type: ignore[attr-defined]
-    # nl_factor: used phases when non_linear
-    if model.non_linear:
-        count += int(model.static_phases_mask.sum().item())  # type: ignore[attr-defined]
-    # sigma: half the phases when unbalanced
-    if model.unbalanced_beam_splitters:
-        count += model.n_phases // 2
-    return count
-
-
 def generate_synthetic_dataset(
     n_modes: int,
     num_samples: int | None = None,
@@ -214,36 +187,8 @@ def generate_synthetic_dataset(
     if seed is not None:
         torch.manual_seed(seed)
 
-    mesh = Bell if arch.lower() == "bell" else Clements
-
-    # Create a temporary model to count parameters
-    temp_model = mesh(
-        n_modes=n_modes,
-        non_linear=True,
-        unbalanced_beam_splitters=True,
-        dtype=dtype,
-        verbose=False,
-    )
-    total_params = _count_trainable_params(temp_model)
-    del temp_model
-
-    if num_samples is None:
-        num_samples = int(total_params * samples_per_param)
-        # Round up to nearest 1000
-        num_samples = ((num_samples + 999) // 1000) * 1000
-    Log.info(
-        f"N={n_modes}: total trainable params = {total_params}, samples = {num_samples} ({samples_per_param}x rounded up to 1k)"
-    )
-
-    current_ampl = math.sqrt(2 * torch.pi / xtalk_ampl)
-
-    root_dir = pathlib.Path(__file__).resolve().parents[2]
-    cal_dir = root_dir / "data" / "synthetic_calibrations" / f"{arch.upper()}{n_modes}"
-    data_dir = root_dir / "data" / "synthetic_datasets" / f"{arch.upper()}{n_modes}"
-    cal_dir.mkdir(parents=True, exist_ok=True)
-    data_dir.mkdir(parents=True, exist_ok=True)
-
     # Instantiate ground-truth processor and ideal reference processor
+    mesh = Bell if arch.lower() == "bell" else Clements
     gt_processor = mesh(
         n_modes=n_modes,
         non_linear=True,
@@ -260,6 +205,23 @@ def generate_synthetic_dataset(
     )
     with torch.no_grad():
         ideal_processor.xtalk.mul_(xtalk_ampl)
+    current_ampl = math.sqrt(2 * torch.pi / xtalk_ampl)
+
+    # Dataset size
+    total_params = gt_processor.training_parameters
+    if num_samples is None:
+        num_samples = int(total_params * samples_per_param)
+        # Round up to nearest 1000
+        num_samples = ((num_samples + 999) // 1000) * 1000
+    Log.info(
+        f"N={n_modes}: total trainable params = {total_params}, samples = {num_samples} ({samples_per_param}x rounded up to 1k)"
+    )
+
+    root_dir = pathlib.Path(__file__).resolve().parents[2]
+    cal_dir = root_dir / "data" / "synthetic_calibrations" / f"{arch.upper()}{n_modes}"
+    data_dir = root_dir / "data" / "synthetic_datasets" / f"{arch.upper()}{n_modes}"
+    cal_dir.mkdir(parents=True, exist_ok=True)
+    data_dir.mkdir(parents=True, exist_ok=True)
 
     # Generate, export, and load random ground-truth calibration
     sp, xt, nl, sigma = generate_random_calibration(
