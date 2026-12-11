@@ -117,17 +117,16 @@ def _tag_with_pad(tag: str) -> str:
     return tag + " " * pad
 
 
-TAG_INFO = _make_tag("INFO", _C.BLUE)
+TAG_INFO = _make_tag("INFO", _C.CYAN)
 TAG_OK = _make_tag("OK", _C.GREEN)
 TAG_WARN = _make_tag("WARN", _C.YELLOW)
 TAG_ERROR = _make_tag("ERROR", _C.RED)
-TAG_XT = _make_tag("XT-FIX", _C.MAGENTA)
+TAG_XT = _make_tag("XT-FIX", _C.RED)
 TAG_CURR = _make_tag("CURR", _C.WHITE)
-TAG_LBFGS = _make_tag("LBFGS", _C.MAGENTA)
 TAG_CKPT = _make_tag("CKPT", _C.BLUE)
 TAG_ESCAPE = _make_tag("ESCAPE", _C.RED)
 TAG_TARGET = _make_tag("TARGET", _C.GREEN)
-TAG_LR = _make_tag("LR", _C.CYAN)
+# TAG_LR = _make_tag("LR", _C.WHITE)
 TAG_MODEL = _make_tag("MODEL", _C.CYAN)
 TAG_DATA = _make_tag("DATA", _C.WHITE)
 TAG_EPOCH = _make_tag("EPOCH", _C.MAGENTA)
