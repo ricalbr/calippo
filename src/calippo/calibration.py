@@ -24,7 +24,6 @@
 
 from __future__ import annotations
 
-import copy
 import math
 import pathlib
 import pickle
@@ -175,6 +174,13 @@ def linear_init_parameters(
     Precondition `static_phases` and `xtalk` on (I_train -> U_mag_train) with L-BFGS.
     Keeps the current parameters if the fidelity does not improve.
     """
+    # For large models, use fewer iterations or skip entirely
+    n_params = model.training_parameters
+    if n_params > 5000:
+        max_iter = 5  # Very few iterations for large models
+    elif n_params > 1000:
+        max_iter = min(max_iter, 15)
+
     dtype = model.dtype
 
     # Constant masks and inputs
@@ -286,7 +292,7 @@ def lr_finder(
     u_target_train: torch.Tensor,
     init_lr: float = 1e-7,
     max_lr: float = 1.0,
-    steps: int = 50,
+    steps: int = 30,
 ) -> float:
     """Classic LR range test (Smith method): ramp LR exponentially from init_lr to max_lr
     over steps, return LR at steepest descent before noise onset.
@@ -302,14 +308,16 @@ def lr_finder(
     u_target_train : target unitary magnitudes
     init_lr : starting LR
     max_lr : max LR
-    steps : number of LR steps (default 50)
+    steps : number of LR steps (default 30)
 
     Returns
     -------
     float : optimal LR found
     """
-    initial_state = copy.deepcopy(model.state_dict())
-    initial_optim = copy.deepcopy(optimizer.state_dict())
+    # Save state efficiently (no deepcopy)
+    initial_state = {k: v.clone() for k, v in model.state_dict().items()}
+    initial_optim = [{k: v.clone() if isinstance(v, torch.Tensor) else v
+                      for k, v in pg.items()} for pg in optimizer.state_dict()['param_groups']]
 
     # Ramp ALL param groups proportionally
     mult = (max_lr / init_lr) ** (1 / steps)
@@ -358,7 +366,9 @@ def lr_finder(
     # Restore
     model.load_state_dict(initial_state)
     model.M = model._compute_mixing_layer()  # type: ignore[assignment]
-    optimizer.load_state_dict(initial_optim)
+    opt_state = optimizer.state_dict()
+    opt_state['param_groups'] = initial_optim
+    optimizer.load_state_dict(opt_state)
 
     return optimal_lr
 
@@ -665,7 +675,7 @@ class TrainingPipeline:
 
         # If not resuming, do linear init and LR find
         if not resume_from:
-            linear_init_parameters(self.trainer.model, i_train, u_train)
+            # linear_init_parameters(self.trainer.model, i_train, u_train)
 
             # Re-init model for multi-start (add small noise to linear init)
             # TODO: replace full reinitialize with small perturbation
@@ -690,21 +700,32 @@ class TrainingPipeline:
             self.trainer.init_optimizer(init_lr)
 
             # Run LR range test (classic Smith method) on small fixed batch
-            lr_finder_batch = min(512, len(i_train))
-            i_batch = i_train[:lr_finder_batch]
-            u_batch = u_train[:lr_finder_batch]
-            assert self.trainer.optimizer is not None
-            Log.info("Computing optimal learning rate...")
-            opt_lr = lr_finder(
-                model=self.trainer.model,
-                optimizer=self.trainer.optimizer,
-                criterion=self.trainer.criterion,
-                i_train=i_batch,
-                u_target_train=u_batch,
-                init_lr=init_lr,
-                max_lr=1.0,
-                steps=50,
-            )
+            # Skip for large models (>5000 params) - use calculated init_lr directly
+            n_params = self.trainer.model.training_parameters
+            if n_params > 5000:
+                opt_lr = init_lr
+                Log.info(f"Skipping LR finder (large model: {n_params} params), using calculated LR")
+            else:
+                if n_params > 1000:
+                    lr_finder_batch = min(256, len(i_train))
+                    lr_finder_steps = 25
+                else:
+                    lr_finder_batch = min(512, len(i_train))
+                    lr_finder_steps = 30
+                i_batch = i_train[:lr_finder_batch]
+                u_batch = u_train[:lr_finder_batch]
+                assert self.trainer.optimizer is not None
+                Log.info("Computing optimal learning rate...")
+                opt_lr = lr_finder(
+                    model=self.trainer.model,
+                    optimizer=self.trainer.optimizer,
+                    criterion=self.trainer.criterion,
+                    i_train=i_batch,
+                    u_target_train=u_batch,
+                    init_lr=init_lr,
+                    max_lr=1.0,
+                    steps=lr_finder_steps,
+                )
             Log.lr_found(opt_lr)
             self._opt_lr = opt_lr  # Store for escape logic
             Log.begin_training()
@@ -1090,7 +1111,7 @@ if __name__ == "__main__":
     data_dir = root_dir / "data" / "synthetic_datasets"
     cal_dir = root_dir / "data" / "synthetic_calibrations"
 
-    n_modes = 12
+    n_modes = 24
     arch = "bell"
     datapath = data_dir / f"{arch.upper()}{n_modes}" / "dataset.pkl"
     # datapath = data_dir / f"{arch}_{n_modes}modes_random_data.pkl"
