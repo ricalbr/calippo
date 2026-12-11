@@ -40,7 +40,7 @@ class TrainMetrics:
     time_per_epoch_ms: float
 
 
-# ─── ANSI Color Codes ───
+# ANSI Color Codes
 class _C:
     """ANSI color codes for terminal output."""
 
@@ -97,7 +97,7 @@ def _color(text: str, *codes: str) -> str:
     return "".join(codes) + text + _C.RESET
 
 
-# ─── Tag Presets ───
+# Tag Presets
 # Max tag length for alignment after ]
 _MAX_TAG_LEN = 7  # XT-FIX is 6, ERROR is 5, so 7 covers all
 
@@ -139,7 +139,7 @@ class Log:
     VERBOSE_LBFGS = False
     COLOR_ENABLED = True  # Can be disabled globally
 
-    # ─── Epoch Line (main training output) ───
+    # Epoch Line (main training output)
     @staticmethod
     def epoch(m: TrainMetrics) -> None:
         """Clean one-liner epoch summary."""
@@ -174,7 +174,7 @@ class Log:
             f"  {_tag_with_pad(TAG_EPOCH)} {epoch_str}  train={train_fid_str}  test={test_fid_str}  loss={loss_str}  {time_str}"
         )
 
-    # ─── Standout Events (indented, tagged, colorful) ───
+    # Standout Events (indented, tagged, colorful)
 
     @staticmethod
     def xt_fix(kind: str, n_ill: int) -> None:
@@ -404,7 +404,7 @@ class Log:
         reason_str = f" ({reason})" if reason else ""
         print(f"\n  {_tag_with_pad(TAG_INFO)} {old_str} → {new_str}{reason_str}\n")
 
-    # ─── Initialization Info ───
+    # Initialization Info
 
     @staticmethod
     def _compute_xtalk_nz(architecture: str, n_modes: int) -> int:
@@ -618,8 +618,6 @@ class Log:
         name_str = _color(name, _C.BLUE) if _C.enabled() else name
         print(f"  {_tag_with_pad(TAG_CKPT)} calibration loaded: {name_str}")
 
-    # ─── Generic ───
-
     @staticmethod
     def info(msg: str) -> None:
         """Generic info message.
@@ -630,6 +628,17 @@ class Log:
             Message to print.
         """
         print(f"  {_tag_with_pad(TAG_INFO)} {msg}")
+
+    @staticmethod
+    def data(msg: str) -> None:
+        """Generic data message.
+
+        Parameters
+        ----------
+        msg : str
+            Message to print.
+        """
+        print(f"  {_tag_with_pad(TAG_DATA)} {msg}")
 
     @staticmethod
     def warn(msg: str) -> None:

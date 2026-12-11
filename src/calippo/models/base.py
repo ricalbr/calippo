@@ -69,7 +69,7 @@ class Mesh(ClementsDecompositionMixin, torch.nn.Module, ABC):
 
         if n_modes % 2 != 0:
             n_modes -= 1
-            print("Modes must be EVEN for this version.\n", f"We shall take {n_modes} modes.")
+            Log.error("Modes must be EVEN for this version. We shall take {n_modes} modes.")
 
         self.n_modes = n_modes  # Number of modes
         self.n_phases = (n_modes - 1) * n_modes  # Number of tunable parameters
@@ -121,7 +121,6 @@ class Mesh(ClementsDecompositionMixin, torch.nn.Module, ABC):
         # Move all the parameters and buffers to the selected device
         self.to(get_device(device))  # moves parameters and every registered buffer (masks, M, lookup tables)
 
-        # Print model summary if verbose
         if verbose:
             Log.model_summary(
                 architecture=self.architecture,
@@ -698,7 +697,7 @@ class Mesh(ClementsDecompositionMixin, torch.nn.Module, ABC):
         with open(path, "wb") as f:
             pickle.dump(calibration, f, protocol=pickle.HIGHEST_PROTOCOL)
 
-        print(f"Calibration exported to {path}.")
+        Log.info(f"Calibration exported to {path}.")
         return path
 
     def load_calibration(self, path: str | pathlib.Path) -> None:
@@ -720,4 +719,4 @@ class Mesh(ClementsDecompositionMixin, torch.nn.Module, ABC):
                 param.copy_(value)  # copy_ converts device and dtype by itself
             self.M = self._compute_mixing_layer()  # sigma may have changed
             self._M_key = None
-        print(f"Calibration loaded from {path}")
+        Log.info(f"Calibration loaded from {path}")
