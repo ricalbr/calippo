@@ -81,8 +81,8 @@ class TrainingConfig:
         ReduceLROnPlateau factor.
     min_lr : float, default=1e-6
         Minimum learning rate to prevent over-decay.
-    verbose_optimizer : bool, default=False
-        Log optimizer group learning rates on initialization.
+    verbose: bool = False
+        Enable verbose logging (model summary, optimizer groups).
 
     n_modes : int | None, default=None
         Number of modes (set from model in TrainingPipeline.run()).
@@ -133,7 +133,7 @@ class TrainingConfig:
     lr_scheduler_patience: int = 200
     lr_scheduler_factor: float = 0.5
     min_lr: float = 1e-6
-    verbose_optimizer: bool = False
+    verbose: bool = False
 
     # n_modes for reference (set from model)
     n_modes: int | None = None
@@ -454,12 +454,13 @@ class CrosstalkManager:
 
 
 class Trainer:
-    def __init__(self, model, config: TrainingConfig):
+    def __init__(self, model, config: TrainingConfig, verbose=False):
         self.model = model
         self.config = config
         self.criterion = torch.nn.MSELoss()
         self.optimizer = None
         self.scheduler = None
+        self.verbose = verbose
 
         self.init_optimizer(lr=1e-7)
 
@@ -514,7 +515,7 @@ class Trainer:
             self.optimizer = torch.optim.AdamW(param_groups)
         self.optimizer.state.clear()
 
-        if self.config.verbose_optimizer:
+        if self.verbose:
             for pg in self.optimizer.param_groups:
                 Log.info(f"Optimizer group '{pg.get('name', 'unnamed')}': lr={pg['lr']:.2e}, betas={pg['betas']}, wd={pg['weight_decay']:.2e}, eps={pg['eps']:.2e}")
 
@@ -630,16 +631,16 @@ class TrainingPipeline:
             # Run LR range test (classic Smith method) on small fixed batch
             # Skip for large models (>5000 params) - use calculated init_lr directly
             n_params = self.trainer.model.training_parameters
-            if n_params > 10000:
+            if n_params > 5000:
                 opt_lr = init_lr
                 Log.info(f"Skipping LR finder (large model: {n_params} params), using calculated LR")
             else:
-                if n_params > 7500:
+                if n_params > 2500:
                     lr_finder_batch = min(256, len(i_train))
-                    lr_finder_steps = 30
+                    lr_finder_steps = 20
                 else:
                     lr_finder_batch = min(512, len(i_train))
-                    lr_finder_steps = 50
+                    lr_finder_steps = 30
                 i_batch = i_train[:lr_finder_batch]
                 u_batch = u_train[:lr_finder_batch]
                 assert self.trainer.optimizer is not None
@@ -656,6 +657,7 @@ class TrainingPipeline:
                 )
             Log.lr_found(opt_lr)
             self._opt_lr = opt_lr  # Store for escape logic
+            self.trainer.init_optimizer(opt_lr)
             Log.begin_training()
         else:
             # Extract base LR from checkpoint for escape logic
@@ -1035,15 +1037,12 @@ if __name__ == "__main__":
 
     # Paths
     root_dir = pathlib.Path(__file__).resolve().parents[2]
-    # data_dir = root_dir / "data" / "clements_6modes_chromium_vienna"
     data_dir = root_dir / "data" / "synthetic_datasets"
     cal_dir = root_dir / "data" / "synthetic_calibrations"
 
     n_modes = 20
     arch = "bell"
     datapath = data_dir / f"{arch.upper()}{n_modes}" / "dataset.pkl"
-    # datapath = data_dir / f"{arch}_{n_modes}modes_random_data.pkl"
-    # datapath = data_dir / "20261117_PIC6810.pkl"
 
     # Setup
     mesh_cls = Bell if arch == "bell" else Clements

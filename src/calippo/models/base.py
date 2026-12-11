@@ -63,6 +63,7 @@ class Mesh(ClementsDecompositionMixin, torch.nn.Module, ABC):
         unbalanced_beam_splitters: bool = False,
         device: str | torch.device | None = None,
         dtype: str | torch.dtype = torch.float64,
+        verbose: bool = True,
     ) -> None:
         super().__init__()
 
@@ -120,18 +121,19 @@ class Mesh(ClementsDecompositionMixin, torch.nn.Module, ABC):
         # Move all the parameters and buffers to the selected device
         self.to(get_device(device))  # moves parameters and every registered buffer (masks, M, lookup tables)
 
-        # Print model summary
-        Log.model_summary(
-            architecture=self.architecture,
-            n_modes=self.n_modes,
-            n_phases=self.n_phases,
-            n_used=self.n_used_phases,
-            non_linear=self.non_linear,
-            unbalanced_beam_splitters=self.unbalanced_beam_splitters,
-            device=self.device,
-            dtype=self.dtype,
-            xtalk_nz=int(self.xtalk_mask.sum().item()),
-        )
+        # Print model summary if verbose
+        if verbose:
+            Log.model_summary(
+                architecture=self.architecture,
+                n_modes=self.n_modes,
+                n_phases=self.n_phases,
+                n_used=self.n_used_phases,
+                non_linear=self.non_linear,
+                unbalanced_beam_splitters=self.unbalanced_beam_splitters,
+                device=self.device,
+                dtype=self.dtype,
+                xtalk_nz=int(self.xtalk_mask.sum().item()),
+            )
 
     @property
     def training_parameters(self) -> int:
