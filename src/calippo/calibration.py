@@ -454,13 +454,12 @@ class CrosstalkManager:
 
 
 class Trainer:
-    def __init__(self, model, config: TrainingConfig, verbose=False):
+    def __init__(self, model, config: TrainingConfig):
         self.model = model
         self.config = config
         self.criterion = torch.nn.MSELoss()
         self.optimizer = None
         self.scheduler = None
-        self.verbose = verbose
 
         self.init_optimizer(lr=1e-7)
 
@@ -515,9 +514,9 @@ class Trainer:
             self.optimizer = torch.optim.AdamW(param_groups)
         self.optimizer.state.clear()
 
-        if self.verbose:
-            for pg in self.optimizer.param_groups:
-                Log.info(f"Optimizer group '{pg.get('name', 'unnamed')}': lr={pg['lr']:.2e}, betas={pg['betas']}, wd={pg['weight_decay']:.2e}, eps={pg['eps']:.2e}")
+        # if self.config.verbose:
+        #     for pg in self.optimizer.param_groups:
+        #         Log.info(f"Optimizer group '{pg.get('name', 'unnamed')}': lr={pg['lr']:.2e}, betas={pg['betas']}, wd={pg['weight_decay']:.2e}, eps={pg['eps']:.2e}")
 
         if use_fixed_lr:
             self.scheduler = None
@@ -679,7 +678,7 @@ class TrainingPipeline:
         nl_frozen = True
         sigma_frozen = True
 
-        best_loss = float('inf')
+        best_loss = None  # Will be set on first epoch
         epochs_no_improve = 0
         escape_attempts = 0
         epoch = -1
@@ -689,11 +688,16 @@ class TrainingPipeline:
 
             loss = self.trainer.train_one_epoch(train_loader)
 
-            # Stagnation tracking
-            if loss < best_loss * (1.0 - self.config.min_loss_rel_delta):
-                best_loss, epochs_no_improve = loss, 0
+            # Stagnation tracking - adaptive threshold: smaller relative delta when loss is low
+            if best_loss is None:
+                best_loss = loss
+                epochs_no_improve = 0
             else:
-                epochs_no_improve += 1
+                adaptive_delta = self.config.min_loss_rel_delta * max(1.0, best_loss / 1e-3)
+                if loss < best_loss * (1.0 - adaptive_delta):
+                    best_loss, epochs_no_improve = loss, 0
+                else:
+                    epochs_no_improve += 1
 
             if epoch <= 1_000:
                 xtci = self.config.xt_check_interval // 9
@@ -808,7 +812,18 @@ class TrainingPipeline:
                     Log.xt_fix(f"escape {escape_attempts}/{self.config.max_escape_attempts}", n_ill)
                 else:
                     Log.no_anomalies()
-                    break
+                    # No cross-talk anomalies found - model may be in a fine-tuning regime
+                    # where LR is too high. Reduce LR and reset stagnation counter.
+                    escape_attempts += 1
+                    assert self.trainer.optimizer is not None
+                    for pg in self.trainer.optimizer.param_groups:
+                        pg['lr'] *= 0.5
+                    epochs_no_improve = 0
+                    min_lr = getattr(self.config, 'min_lr', 1e-6)
+                    for pg in self.trainer.optimizer.param_groups:
+                        if pg['lr'] < min_lr:
+                            pg['lr'] = min_lr
+                    Log.info(f"LR reduced to {self.trainer.optimizer.param_groups[0]['lr']:.2e} (no anomalies, fine-tuning)")
 
         # Return final result if max_epochs reached - restore best weights first
         if self.best_weights is not None:
