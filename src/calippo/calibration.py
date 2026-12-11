@@ -98,14 +98,15 @@ class TrainingConfig:
         Random seed for reproducibility.
     batch_size : int | None, default=None
         Mini-batch size. None = auto-compute optimal, 0 = full batch, >0 = use value.
-    use_hybrid_training : bool, default=False
-        If True, switch to full batch after initial phase (deprecated).
     lr_ref_n_modes : int, default=6
         Reference number of modes for LR scaling.
     lr_ref_params : int, default=178
         Reference training parameter count at lr_ref_n_modes.
     lr_ref_batch : int, default=640
         Reference batch size for LR scaling.
+    accumulation_steps : int, default=1
+        Gradient accumulation steps. Effective batch = batch_size * accumulation_steps.
+        Auto-set to 2 for N>16, 4 for N>24 if not specified.
     lr_ref_base : float, default=1.48e-3
         Base LR for static_phases group at reference config.
     batch_ref_params : int, default=178
@@ -122,10 +123,10 @@ class TrainingConfig:
     check_interval: int = 25
 
     # Stagnation & Escape Params
-    escape_patience: int = 500
-    max_escape_attempts: int = 15
+    escape_patience: int = 100
+    max_escape_attempts: int = 20
     min_loss_rel_delta: float = 0.01
-    xt_check_interval: int = 1001
+    xt_check_interval: int = 75
 
     # Optimization
     initial_lr: float = 1e-7
@@ -141,18 +142,17 @@ class TrainingConfig:
     overfit_patience: int = 5
 
     # Checkpointing
-    checkpoint_interval: int = 5000
+    checkpoint_interval: int = 500
     checkpoint_dir: str = "checkpoints/"
 
     # Reproducibility
     seed: int = 42
     batch_size: int | None = None
-    use_hybrid_training: bool = False
+    accumulation_steps: int = 1
 
     # LR scaling reference (for n_modes-adaptive LR computation)
-    # These define the "reference model" at which base_lr_ref applies
     lr_ref_n_modes: int = 6
-    lr_ref_params: int = 178  # training_parameters at lr_ref_n_modes (N=6 Bell)
+    lr_ref_params: int = 200
     lr_ref_batch: int = 640
     lr_ref_base: float = 1.48e-3  # base LR for static_phases group at reference
 
@@ -160,89 +160,6 @@ class TrainingConfig:
     batch_ref_params: int = 178
     batch_ref_size: int = 1000
 
-
-def linear_init_parameters(
-    model,
-    I_train,
-    U_mag_train,
-    current_2pi: float = 10.0,
-    max_iter: int = 60,
-    xt_reg: float = 1e-4,
-    fid_weight: float = 0.5,
-):
-    """
-    Precondition `static_phases` and `xtalk` on (I_train -> U_mag_train) with L-BFGS.
-    Keeps the current parameters if the fidelity does not improve.
-    """
-    # For large models, use fewer iterations or skip entirely
-    n_params = model.training_parameters
-    if n_params > 5000:
-        max_iter = 5  # Very few iterations for large models
-    elif n_params > 1000:
-        max_iter = min(max_iter, 15)
-
-    dtype = model.dtype
-
-    # Constant masks and inputs
-    sp_mask = (model.static_phases_mask > 0).to(dtype)
-    xt_sign = (model.xtalk_mask > 0).to(dtype) * model.xtalk_sign
-    I2 = (I_train**2).to(dtype)
-    U_target = U_mag_train.to(dtype)
-
-    # Nominal crosstalk, stored as the inverse softplus so the optimizer works unconstrained
-    nominal_xt = max(2 * math.pi / max(current_2pi**2, 1e-6), 1e-4)
-    xt_raw_init = math.log(math.expm1(min(nominal_xt, 20.0)))
-
-    with torch.no_grad():
-        model.M = model._compute_mixing_layer()
-        if model.non_linear:
-            model.nl_factor.zero_()
-            model.nl_factor.requires_grad_(False)
-
-        sp = torch.nn.Parameter(model.static_phases.detach() * sp_mask)
-        xt = torch.nn.Parameter(torch.full_like(model.xtalk, xt_raw_init))
-
-    def fit_terms():
-        sp_eff = sp * sp_mask
-        xt_eff = torch.nn.functional.softplus(xt) * xt_sign
-        phases = sp_eff + I2 @ xt_eff.T
-        u_mag = torch.abs(model.U_from_phases(phases))
-        fid = amplitude_fidelity(U_target, u_mag).mean()
-        loss = torch.nn.functional.mse_loss(u_mag, U_target) + fid_weight * (1.0 - fid) + xt_reg * xt_eff.pow(2).mean()
-        return loss, fid, sp_eff, xt_eff
-
-    with torch.no_grad():
-        fid_start = fit_terms()[1].item()
-
-    optimizer = torch.optim.LBFGS(
-        [sp, xt],
-        lr=1.0,
-        max_iter=max_iter,
-        max_eval=int(1.5 * max_iter),
-        history_size=20,
-        line_search_fn="strong_wolfe",
-        tolerance_grad=1e-9,
-        tolerance_change=1e-12,
-    )
-
-    def closure():
-        optimizer.zero_grad(set_to_none=True)
-        loss, _, _, _ = fit_terms()
-        loss.backward()
-        return loss
-
-    try:
-        optimizer.step(closure)
-    except RuntimeError as e:
-        warnings.warn(f"L-BFGS stopped early: {e}")
-
-    with torch.no_grad():
-        _, fid_end, sp_eff, xt_eff = fit_terms()
-        if fid_end.item() > fid_start:
-            model.static_phases.copy_(sp_eff)
-            model.xtalk.copy_(xt_eff)
-
-    apply_constraints(model)
 
 
 def apply_constraints(model: Mesh) -> None:
@@ -613,18 +530,21 @@ class Trainer:
             raise ValueError("Set the optimizer before proceeding with training")
 
         self.model.train()
+        accum_steps = getattr(self.config, 'accumulation_steps', 1)
+        total_loss = 0.0
+
         self.optimizer.zero_grad()
+        for i in range(accum_steps):
+            i_train, u_train = next(dataloader)
+            pred = self.model(i_train)
+            loss = self.criterion(pred, u_train) / accum_steps
+            loss.backward()
+            total_loss += loss.item() * accum_steps
 
-        i_train, u_train = next(dataloader)
-
-        pred = self.model(i_train)
-        loss = self.criterion(pred, u_train)
-
-        loss.backward()
         self.optimizer.step()
         apply_constraints(self.model)
 
-        return loss.item()
+        return total_loss
 
     def evaluate(self, i_test, u_test) -> float:
         self.model.eval()
@@ -675,10 +595,8 @@ class TrainingPipeline:
 
         # If not resuming, do linear init and LR find
         if not resume_from:
-            # linear_init_parameters(self.trainer.model, i_train, u_train)
 
             # Re-init model for multi-start (add small noise to linear init)
-            # TODO: replace full reinitialize with small perturbation
             reinitialize_model_parameters(self.trainer.model, self.config.current_2pi)
 
             # Inline batch size computation (from loader or auto-compute)
@@ -689,6 +607,16 @@ class TrainingPipeline:
                 batch_size = max(int(self.config.batch_ref_size * param_scale), len(i_train) // 30, 256)
                 batch_size = min(batch_size, 2048, len(i_train))
             Log.info(f"Batch size    : {batch_size}")
+
+            # Auto-set gradient accumulation for large models
+            if self.config.accumulation_steps == 1:
+                n_modes = self.trainer.model.n_modes
+                if n_modes > 24:
+                    self.config.accumulation_steps = 4
+                elif n_modes > 16:
+                    self.config.accumulation_steps = 2
+            if self.config.accumulation_steps > 1:
+                Log.info(f"Gradient accumulation: {self.config.accumulation_steps} steps (effective batch {batch_size * self.config.accumulation_steps})")
 
             # Inline LR computation: base_lr ~ 1/sqrt(n_params), scaled by batch_size
             # Formula: lr = lr_ref_base * sqrt(lr_ref_params / n_params) * (batch_size / lr_ref_batch)
@@ -702,16 +630,16 @@ class TrainingPipeline:
             # Run LR range test (classic Smith method) on small fixed batch
             # Skip for large models (>5000 params) - use calculated init_lr directly
             n_params = self.trainer.model.training_parameters
-            if n_params > 5000:
+            if n_params > 10000:
                 opt_lr = init_lr
                 Log.info(f"Skipping LR finder (large model: {n_params} params), using calculated LR")
             else:
-                if n_params > 1000:
+                if n_params > 7500:
                     lr_finder_batch = min(256, len(i_train))
-                    lr_finder_steps = 25
+                    lr_finder_steps = 30
                 else:
                     lr_finder_batch = min(512, len(i_train))
-                    lr_finder_steps = 30
+                    lr_finder_steps = 50
                 i_batch = i_train[:lr_finder_batch]
                 u_batch = u_train[:lr_finder_batch]
                 assert self.trainer.optimizer is not None
@@ -1111,7 +1039,7 @@ if __name__ == "__main__":
     data_dir = root_dir / "data" / "synthetic_datasets"
     cal_dir = root_dir / "data" / "synthetic_calibrations"
 
-    n_modes = 24
+    n_modes = 20
     arch = "bell"
     datapath = data_dir / f"{arch.upper()}{n_modes}" / "dataset.pkl"
     # datapath = data_dir / f"{arch}_{n_modes}modes_random_data.pkl"
