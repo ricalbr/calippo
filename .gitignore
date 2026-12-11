@@ -46,6 +46,9 @@ checkpoints/
 src/**/*.png
 src/**/*.jpg
 src/**/*.svg
+data/**/*.png
+data/**/*.jpg
+data/**/*.svg
 
 # Editors and OS files
 .idea/
