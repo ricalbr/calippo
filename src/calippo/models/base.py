@@ -151,14 +151,10 @@ class Mesh(ClementsDecompositionMixin, torch.nn.Module, ABC):
             Total number of trainable parameters.
         """
         count = 0
-        # static_phases: only used (masked) phases are trainable
-        count += self.static_phases_mask.sum().item()
-        # xtalk: all non-zero elements in the mask
-        count += self.xtalk_mask.sum().item()
-        # nl_factor: used phases when non_linear
+        count += int(self.static_phases_mask.sum().item())
+        count += int(self.xtalk_mask.sum().item())
         if self.non_linear:
-            count += self.static_phases_mask.sum().item()
-        # sigma: half the phases when unbalanced_beam_splitters
+            count += int(self.static_phases_mask.sum().item())
         if self.unbalanced_beam_splitters:
             count += self.n_phases // 2
         return count
