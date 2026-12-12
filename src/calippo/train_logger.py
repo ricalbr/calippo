@@ -547,7 +547,7 @@ class Log:
         print(f"  {bl + h * (width + 2) + br}\n")
 
     @staticmethod
-    def data_loaded(total: int, n_train: int, n_test: int, baseline: float, batch_size: int | None = None) -> None:
+    def data_loaded(total: int, n_train: int, n_test: int, baseline: float | None, batch_size: int | None = None) -> None:
         """Dataset loaded info in tabular format (no graphic elements).
 
         Parameters
@@ -558,8 +558,8 @@ class Log:
             Number of training samples.
         n_test : int
             Number of test samples.
-        baseline : float
-            Baseline fidelity.
+        baseline : float | None
+            Baseline fidelity. If None, baseline line is not printed.
         batch_size : int, optional
             Batch size used for training.
         """
@@ -567,18 +567,19 @@ class Log:
             train_str = _color(str(n_train), _C.WHITE)
             test_str = _color(str(n_test), _C.WHITE)
             batch_str = _color(str(batch_size), _C.WHITE) if batch_size is not None else None
-            fid_str = _color(f"{baseline:.4f}", _C.WHITE, _C.BOLD)
+            fid_str = _color(f"{baseline:.4f}", _C.WHITE, _C.BOLD) if baseline is not None else None
         else:
             train_str = str(n_train)
             test_str = str(n_test)
             batch_str = str(batch_size) if batch_size is not None else None
-            fid_str = f"{baseline:.4f}"
+            fid_str = f"{baseline:.4f}" if baseline is not None else None
 
         print(f"  {_tag_with_pad(TAG_DATA)} Train samples : {train_str}")
         print(f"  {_tag_with_pad(TAG_DATA)} Test samples  : {test_str}")
         if batch_size is not None:
             print(f"  {_tag_with_pad(TAG_DATA)} Batch size    : {batch_str}")
-        print(f"  {_tag_with_pad(TAG_DATA)} Baseline fid. : {fid_str}")
+        if baseline is not None:
+            print(f"  {_tag_with_pad(TAG_DATA)} Baseline fid. : {fid_str}")
         print()
 
     @staticmethod
