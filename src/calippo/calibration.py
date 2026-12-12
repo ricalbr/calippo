@@ -160,6 +160,10 @@ class TrainingConfig:
     batch_ref_params: int = 178
     batch_ref_size: int = 1000
 
+    # Training termination at min_lr
+    min_lr_escape_limit: int = 3
+    loss_plateau_patience: int = 20
+
 
 
 def apply_constraints(model: Mesh) -> None:
@@ -681,6 +685,10 @@ class TrainingPipeline:
         best_loss = None  # Will be set on first epoch
         epochs_no_improve = 0
         escape_attempts = 0
+        # Min-LR termination tracking
+        consecutive_min_lr_escapes = 0
+        evals_without_improvement_at_min_lr = 0
+        best_fid_at_min_lr = -1.0
         epoch = -1
         start_time = time.perf_counter()
 
@@ -718,6 +726,9 @@ class TrainingPipeline:
 
                 fid_train = self.trainer.evaluate(i_train, u_train)
                 fid_test = self.trainer.evaluate(i_test, u_test)
+                # Store latest eval for escape logic
+                self._last_fid_train = fid_train
+                self._last_fid_test = fid_test
 
                 assert self.trainer.optimizer is not None
                 current_lr = self.trainer.optimizer.param_groups[0]['lr']
@@ -823,7 +834,32 @@ class TrainingPipeline:
                     for pg in self.trainer.optimizer.param_groups:
                         if pg['lr'] < min_lr:
                             pg['lr'] = min_lr
-                    Log.info(f"LR reduced to {self.trainer.optimizer.param_groups[0]['lr']:.2e} (no anomalies, fine-tuning)")
+                    current_lr = self.trainer.optimizer.param_groups[0]['lr']
+                    Log.info(f"LR reduced to {current_lr:.2e} (no anomalies, fine-tuning)")
+
+                    # Min-LR termination tracking
+                    if current_lr <= min_lr * 1.01:  # At or near min_lr
+                        consecutive_min_lr_escapes += 1
+                        # Track fidelity improvement at min_lr (use stored eval values)
+                        fid_test = getattr(self, '_last_fid_test', -1.0)
+                        if fid_test > best_fid_at_min_lr:
+                            best_fid_at_min_lr = fid_test
+                            evals_without_improvement_at_min_lr = 0
+                        else:
+                            evals_without_improvement_at_min_lr += 1
+
+                        # Termination conditions at min_lr
+                        if consecutive_min_lr_escapes >= self.config.min_lr_escape_limit:
+                            Log.info(f"Stopping: {consecutive_min_lr_escapes} consecutive escapes at min_lr")
+                            break
+                        if evals_without_improvement_at_min_lr >= self.config.loss_plateau_patience:
+                            Log.info(f"Stopping: no fidelity improvement for {evals_without_improvement_at_min_lr} evals at min_lr")
+                            break
+                    else:
+                        # Reset counter if LR increased above min_lr (shouldn't happen with ReduceLROnPlateau)
+                        consecutive_min_lr_escapes = 0
+                        evals_without_improvement_at_min_lr = 0
+                        best_fid_at_min_lr = -1.0
 
         # Return final result if max_epochs reached - restore best weights first
         if self.best_weights is not None:
