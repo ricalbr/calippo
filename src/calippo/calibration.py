@@ -142,8 +142,11 @@ class TrainingConfig:
     overfit_patience: int = 5
 
     # Checkpointing
-    checkpoint_interval: int = 500
+    checkpoint_interval: int = 300
     checkpoint_dir: str = "checkpoints/"
+    min_checkpoint_epoch: int = 200
+    min_checkpoint_fidelity: float = 0.95
+    checkpoint_keep_last: int = 5
 
     # Reproducibility
     seed: int = 42
@@ -570,6 +573,12 @@ class TrainingPipeline:
         self._checkpoint_path = pathlib.Path(config.checkpoint_dir)
         self._checkpoint_path.mkdir(parents=True, exist_ok=True)
 
+        # Checkpoint naming: include architecture and N for multi-run isolation
+        model = self.trainer.model
+        self._ckpt_arch = model.architecture.lower()
+        self._ckpt_n = model.n_modes
+        self._ckpt_prefix = f"{self._ckpt_arch}{self._ckpt_n}modes"
+
     def run(self, loader: DataLoader, resume_from: str | None = None):
         """Run training pipeline.
 
@@ -788,9 +797,10 @@ class TrainingPipeline:
                     sigma_frozen = False
                     periodic_fix = False
 
-                # Checkpointing
+                # Checkpointing: only save if epoch >= min_checkpoint_epoch and fid_test >= min_checkpoint_fidelity
                 if epoch % self.config.checkpoint_interval == 0:
-                    self._save_checkpoint(epoch)
+                    if epoch >= self.config.min_checkpoint_epoch and fid_test >= self.config.min_checkpoint_fidelity:
+                        self._save_checkpoint(epoch, fid_test=fid_test)
 
                 # Overfitting detection: stop if val fid drops while train fid rises
                 if hasattr(self, '_prev_fid_test') and hasattr(self, '_prev_fid_train'):
@@ -915,7 +925,7 @@ class TrainingPipeline:
         except AttributeError:
             pass  # Older PyTorch versions
 
-    def _save_checkpoint(self, epoch: int, is_best: bool = False):
+    def _save_checkpoint(self, epoch: int, is_best: bool = False, fid_test: float | None = None):
         """Save training checkpoint to CPU.
 
         Serializes model state, optimizer, scheduler, best fidelity, best weights,
@@ -926,7 +936,9 @@ class TrainingPipeline:
         epoch : int
             Current epoch number.
         is_best : bool, optional
-            If True, saves as 'checkpoint_best.pkl', otherwise uses epoch number.
+            If True, saves as 'checkpoint_{arch}{N}modes_best.pkl'.
+        fid_test : float, optional
+            Current test fidelity (used for periodic checkpoint gating).
 
         Returns
         -------
@@ -950,13 +962,28 @@ class TrainingPipeline:
             "config": self.config,
             "param_requires_grad": param_requires_grad,
         }
+
         if is_best:
-            path = self._checkpoint_path / "checkpoint_best.pkl"
+            path = self._checkpoint_path / f"checkpoint_{self._ckpt_prefix}_best.pkl"
         else:
-            path = self._checkpoint_path / f"checkpoint_epoch_{epoch}.pkl"
+            path = self._checkpoint_path / f"checkpoint_{self._ckpt_prefix}_epoch_{epoch}.pkl"
         with open(path, "wb") as f:
             pickle.dump(checkpoint, f, protocol=pickle.HIGHEST_PROTOCOL)
         Log.checkpoint(str(path))
+
+        # Retention policy: delete old periodic checkpoints, keep only last N
+        if not is_best:
+            keep = self.config.checkpoint_keep_last
+            if keep > 0:
+                # Find all periodic checkpoints for this arch/N
+                pattern = f"checkpoint_{self._ckpt_prefix}_epoch_*.pkl"
+                checkpoints = sorted(self._checkpoint_path.glob(pattern), key=lambda p: p.stat().st_mtime)
+                for old_ckpt in checkpoints[:-keep]:
+                    try:
+                        old_ckpt.unlink()
+                        Log.info(f"Deleted old checkpoint: {old_ckpt.name}")
+                    except OSError:
+                        pass
 
     def _load_checkpoint(self, path: str) -> int:
         """Load training checkpoint from disk.

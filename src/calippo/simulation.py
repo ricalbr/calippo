@@ -35,33 +35,37 @@ from calippo.train_logger import Log
 
 def generate_random_calibration(
     model: Mesh,
-    xtalk_ampl: float,
-    decay_factor: float = 0.5,
+    xtalk_ampl: float = 0.06,
+    decay_factor: float = 0.20,
     static_phases_ampl: float = 2 * torch.pi,
     noise: float = 0.05,
+    **kwargs,
 ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
     """Generate a physical random calibration for simulation purposes.
 
-    Each heater induces phase shifts along its column decaying geometrically as
-    ``xtalk_ampl * decay_factor ** |r - m_a|``, referenced to the bottom waveguide
-    ``r = n_modes - 1``. Differential MZI contributions are then taken on the
-    first and last columns, and element-wise relative noise is applied.
+    Uses the architecture-specific ``compute_crosstalk_matrix`` method to generate
+    a physically plausible cross-talk matrix, then adds random static phases,
+    non-linear factors, and beam splitter angles with optional noise.
 
     Parameters
     ----------
     model : Mesh
         Photonic processor mesh instance defining geometry, device, and dtype.
-    xtalk_ampl : float
+    xtalk_ampl : float, optional
         Self-heating current-squared to phase gain on the heater waveguide in rad/mA2.
+        Default is 0.06 (simulation.py default).
     decay_factor : float, optional
         Geometric thermal decay factor per waveguide spacing in ``(0, 1)``.
-        Default is 0.5.
+        Default is 0.20 (simulation.py default).
     static_phases_ampl : float, optional
         Amplitude for initial random static phase distribution in rad.
         Default is ``2 * torch.pi``.
     noise : float, optional
         Maximum relative noise fraction applied to each non-zero element of the
         cross-talk matrix (uniformly in ``[-noise, +noise]``). Default is 0.05.
+    **kwargs
+        Architecture-specific parameters passed to ``compute_crosstalk_matrix``
+        (e.g., ``col_decay`` for Clements).
 
     Returns
     -------
@@ -73,35 +77,27 @@ def generate_random_calibration(
     """
     device = model.device
     dtype = model.dtype
-    N = model.n_modes
     P = model.n_phases
 
     static_phases = (torch.rand(P, device=device, dtype=dtype) * static_phases_ampl) % (2 * torch.pi)
 
-    # Per-column thermal decay across all N waveguides (rows) for each heater (cols)
-    wg = torch.arange(N, device=device, dtype=dtype)
-    heaters = torch.arange(N - 1, device=device, dtype=dtype)
-    dist = (wg[:, None] - heaters[None, :]).abs()  # (N, N - 1)
-    col_response = (xtalk_ampl * (decay_factor**dist)).unsqueeze(0).expand(N, N, N - 1).clone()
-
-    # Subtract the bottom reference waveguide (row N - 1) from every column
-    net_col = col_response[:, :-1, :] - col_response[:, -1:, :]  # (N, N - 1, N - 1)
-
-    # Differential MZI contributions on first column (pairs (2k, 2k+1)) and last column (pairs (2k+1, 2k+2))
-    net_col[0, :-1:2, :] -= net_col[0, 1::2, :]
-    net_col[0, 1::2, :] = 0.0
-    net_col[0, :, 1::2] = 0.0
-
-    net_col[-1, 1::2, :] -= net_col[-1, 2::2, :]
-    net_col[-1, ::2, :] = 0.0
-    net_col[-1, :, ::2] = 0.0
-
-    xtalk = torch.block_diag(*net_col.unbind(0))  # (P, P)
+    # Use architecture-specific cross-talk matrix computation
+    xtalk = model.compute_crosstalk_matrix(
+        n_modes=model.n_modes,
+        xtalk_ampl=xtalk_ampl,
+        decay=decay_factor,
+        dtype=dtype,
+        device=device,
+        **kwargs,
+    )
 
     # Add relative noise up to `noise` fraction of each element
     if noise > 0.0:
         rel_noise = (2.0 * torch.rand_like(xtalk) - 1.0) * noise
         xtalk = xtalk * (1.0 + rel_noise)
+
+    # Apply mask to ensure sparsity pattern matches architecture
+    xtalk = xtalk * model.xtalk_mask.to(dtype)
 
     # Generate non-linear factor
     if model.non_linear:
@@ -203,8 +199,13 @@ def generate_synthetic_dataset(
         dtype=dtype,
         verbose=False,
     )
+    # Re-initialize ideal processor with simple diagonal cross-talk (no off-diagonal crosstalk)
+    device = gt_processor.device
     with torch.no_grad():
-        ideal_processor.xtalk.mul_(xtalk_ampl)
+        ideal_xtalk = torch.eye(ideal_processor.n_phases, dtype=dtype, device=device) * xtalk_ampl
+        ideal_xtalk = ideal_xtalk * ideal_processor.xtalk_mask.to(dtype)
+        ideal_processor.xtalk.copy_(ideal_xtalk)
+        ideal_processor.M = ideal_processor._compute_mixing_layer()
     current_ampl = math.sqrt(2 * torch.pi / xtalk_ampl)
 
     # Dataset size
