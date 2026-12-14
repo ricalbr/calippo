@@ -1104,6 +1104,108 @@ class TrainingPipeline:
             plt.show()
         return fig
 
+    def export_stats(
+        self,
+        save_path: str | pathlib.Path | None = None,
+    ) -> dict:
+        """Export all meaningful training statistics.
+
+        Parameters
+        ----------
+        save_path : str or pathlib.Path, optional
+            If provided, saves the stats as JSON to this path.
+
+        Returns
+        -------
+        dict
+            Dictionary containing all meaningful training statistics.
+
+        Raises
+        ------
+        ValueError
+            If no training has been run (no evaluation history).
+        """
+        if not self.eval_history["epoch"]:
+            raise ValueError("No training history found. Run training first.")
+
+        trainer = self.trainer
+        model = trainer.model
+        config = self.config
+
+        # Model architecture info (from trainer.model)
+        arch = model.architecture
+        n_modes = model.n_modes
+        n_phases = model.n_phases
+        n_used = model.n_used_phases
+        non_linear = model.non_linear
+        unbalanced_bs = model.unbalanced_beam_splitters
+        device = str(model.device)
+        dtype = str(model.dtype).replace("torch.", "")
+        total_params = model.training_parameters
+        xtalk_nz = int(model.xtalk_mask.sum().item())
+
+        # Training config (from self.config)
+        stats = {
+            # Architecture
+            "architecture": arch,
+            "n_modes": n_modes,
+            "n_phases": n_phases,
+            "n_used_phases": n_used,
+            "non_linear": non_linear,
+            "unbalanced_beam_splitters": unbalanced_bs,
+            "device": device,
+            "dtype": dtype,
+            "total_trainable_params": total_params,
+            "xtalk_nonzero_elements": xtalk_nz,
+
+            # Training config
+            "max_epochs": config.max_epochs,
+            "check_interval": config.check_interval,
+            "target_fidelity": config.target_fidelity,
+            "initial_lr": config.initial_lr,
+            "min_lr": config.min_lr,
+            "lr_scheduler_factor": config.lr_scheduler_factor,
+            "lr_scheduler_patience": config.lr_scheduler_patience,
+            "escape_patience": config.escape_patience,
+            "max_escape_attempts": config.max_escape_attempts,
+            "min_loss_rel_delta": config.min_loss_rel_delta,
+            "xt_check_interval": config.xt_check_interval,
+            "overfit_patience": config.overfit_patience,
+            "batch_size": config.batch_size,
+            "accumulation_steps": config.accumulation_steps,
+            "seed": config.seed,
+        }
+
+        # Pipeline stats (from self history)
+        stats.update({
+            "epochs_trained": self.eval_history["epoch"][-1] if self.eval_history["epoch"] else 0,
+            "best_test_fidelity": self.best_overall_fidelity,
+            "final_train_fidelity": self.eval_history["fid_train"][-1] if self.eval_history["fid_train"] else None,
+            "final_test_fidelity": self.eval_history["fid_test"][-1] if self.eval_history["fid_test"] else None,
+            "num_eval_points": len(self.eval_history["epoch"]),
+            "final_loss": self.loss_history["loss"][-1] if self.loss_history["loss"] else None,
+            "final_lr": self.eval_history["lr"][-1] if self.eval_history["lr"] else None,
+            "xtalk_fixes": sum(self.xtalk_history["n_ill"]),
+            "xtalk_fix_events": len(self.xtalk_history["n_ill"]),
+        })
+
+        # Optimizer state (from trainer.optimizer)
+        if trainer.optimizer is not None:
+            stats["optimizer"] = {
+                "lr_per_group": [pg["lr"] for pg in trainer.optimizer.param_groups],
+                "group_names": [pg.get("name", "unnamed") for pg in trainer.optimizer.param_groups],
+            }
+
+        if save_path is not None:
+            import json
+            path = pathlib.Path(save_path)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            with open(path, "w") as f:
+                json.dump(stats, f, indent=2, default=str)
+            Log.info(f"Training stats exported to {path}")
+
+        return stats
+
 
 if __name__ == "__main__":
     from calippo.models import Bell, Clements
@@ -1159,3 +1261,4 @@ if __name__ == "__main__":
 
     # Plot training results
     pipeline.plot_training_results(save_path="train_results.png")
+    pipeline.export_stats(save_path="train_stats.json")
