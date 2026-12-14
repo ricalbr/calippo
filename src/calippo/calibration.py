@@ -113,6 +113,9 @@ class TrainingConfig:
         Reference parameter count for batch size scaling.
     batch_ref_size : int, default=1000
         Reference batch size at batch_ref_params.
+    device : torch.device | str | None, default=None
+        Compute device. If None, uses CUDA if available else CPU.
+        Set once and shared across model, data loader, and pipeline.
     """
 
     # Multi-Start Params
@@ -121,6 +124,7 @@ class TrainingConfig:
     target_fidelity: float = 0.99999
     max_epochs: int = 500_000
     check_interval: int = 25
+    device: torch.device | str | None = None
 
     # Stagnation & Escape Params
     escape_patience: int = 100
@@ -166,6 +170,7 @@ class TrainingConfig:
     # Training termination at min_lr
     min_lr_escape_limit: int = 3
     loss_plateau_patience: int = 20
+
 
 
 
