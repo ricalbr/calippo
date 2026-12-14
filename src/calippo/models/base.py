@@ -723,22 +723,22 @@ class Mesh(ClementsDecompositionMixin, torch.nn.Module, ABC):
         dtype = self.dtype
 
         def param(name: str) -> torch.Tensor:
-            return source[name].detach().to(dtype=dtype)
+            return source[name].detach().to(dtype=dtype, device="cpu")
 
         static = param("static_phases")
         xtalk = param("xtalk")
         nl_factor = param("nl_factor")
 
-        sp_mask = self.static_phases_mask.detach().to(dtype=dtype)
-        xt_mask = self.xtalk_mask.detach().to(dtype=dtype)
+        sp_mask = self.static_phases_mask.detach().to(dtype=dtype, device="cpu")
+        xt_mask = self.xtalk_mask.detach().to(dtype=dtype, device="cpu")
 
         calibration = {
             "N": int(self.n_modes),
             "n_heaters": int(self.n_phases),
-            "static_phases": torch.remainder(static * sp_mask, 2 * torch.pi).cpu().numpy(),
-            "xt_matrix": (xtalk * xt_mask).cpu().numpy(),
-            "nl_factor": (nl_factor * sp_mask.to(nl_factor.device)).cpu().numpy(),
-            "sigma": param("sigma").cpu().numpy(),
+            "static_phases": torch.remainder(static * sp_mask, 2 * torch.pi).numpy(),
+            "xt_matrix": (xtalk * xt_mask).numpy(),
+            "nl_factor": (nl_factor * sp_mask).numpy(),
+            "sigma": param("sigma").numpy(),
         }
 
         path = pathlib.Path(path)
