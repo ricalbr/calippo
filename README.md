@@ -134,7 +134,7 @@ Full documentation is available [here](https://calippo.readthedocs.io/en/latest/
 | Architecture | Reference | Mixing Layers | Phase Remapping |
 |-------------|-----------|---------------|-----------------|
 | **Clements** | [Optica 3, 1460 (2016)](https://doi.org/10.1364/OPTICA.3.001460) | 2N |
-| **Bell** | [APL Photonics 6, 070804 (2021)](https://doi.org/10.1063/5.0055478) | N+1 |
+| **Bell** | [APL Photonics 6, 070804 (2021)](https://doi.org/10.1063/5.0053421) | N+1 |
 
 Both share the same parameter structure and calibration file format.
 
