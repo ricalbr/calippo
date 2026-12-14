@@ -36,7 +36,7 @@ python -c "import calippo; from calippo.models import Bell, Clements; from calip
 
 ## Usage
 
-### Basic Example — Digital Twin Inference
+### Digital Twin Inference
 
 Create a processor, decompose a unitary, and verify fidelity:
 
@@ -71,7 +71,7 @@ U_reconstructed = processor(currents)
 print(f"Fidelity: {fidelity(U_target, U_reconstructed).item():.6f}")
 ```
 
-### Training/Calibration Pipeline
+### Full Training/Calibration Pipeline
 
 Calibrate a processor from data using the training pipeline:
 
@@ -86,7 +86,7 @@ device = get_device()
 
 processor = Bell(
     n_modes=6,
-    non_linear=True,
+    non_linear=False,
     unbalanced_beam_splitters=True,
     dtype=torch.float64,
     device=device,
@@ -96,8 +96,8 @@ config = TrainingConfig(
     seed=42,
     max_epochs=20000,
     target_fidelity=0.999,
-    check_interval=250,
-    xt_check_interval=2000,
+    check_interval=15,
+    xt_check_interval=20,
 )
 
 # Load dataset using new unified DataLoader API
@@ -118,12 +118,11 @@ if pipeline.best_weights:
     processor.export_calibration('calibrated_bell_6.pkl', state_dict=pipeline.best_weights)
 
 # Export training statistics
-pipeline.export_stats(save_path='training_stats.json')
+pipeline.export_stats(save_path='bell6_training_stats.json')
 
 # Plot training results
-pipeline.plot_training_results(save_path='training_results.png')
+pipeline.plot_training_results(save_path='bell6_training_results.png')
 ```
-
 
 ## Documentation
 
@@ -140,7 +139,7 @@ Both share the same parameter structure and calibration file format.
 
 ## License
 
-MIT License — see [LICENSE](LICENSE) for details.
+MIT License, see [LICENSE](LICENSE) for details.
 
 ## Issues
 
