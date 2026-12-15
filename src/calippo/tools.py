@@ -69,6 +69,10 @@ def sinkhorn(
     D_out : torch.Tensor
         Left diagonal scaling factors.
     """
+    is_2d = U.ndim == 2
+    if is_2d:
+        U = U.unsqueeze(0)
+
     W = U.to(U.dtype, copy=True)
     B, N, _ = W.shape
 
@@ -100,6 +104,11 @@ def sinkhorn(
     W = W.to(U.dtype)
     D_out = (1.0 / row_acc).to(U.dtype)
     D_in = (1.0 / col_acc).to(U.dtype)
+
+    if is_2d:
+        W = W.squeeze(0)
+        D_in = D_in.squeeze(0)
+        D_out = D_out.squeeze(0)
 
     return W, D_in, D_out
 
@@ -191,6 +200,9 @@ def make_real_border(U: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor, torch
     D_right : torch.Tensor
         The right diagonal unitary correction tensor (or batch).
     """
+    is_2d = U.ndim == 2
+    if is_2d:
+        U = U.unsqueeze(0)
 
     # Right phases from the first row: multiplies columns.
     ph_right = U[:, 0, :] / U[:, 0, :].abs().clamp_min(torch.finfo(U.real.dtype).tiny)
@@ -203,6 +215,12 @@ def make_real_border(U: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor, torch
     # Factors satisfying U = D_left @ R @ D_right.
     D_left = torch.diag_embed(ph_left)
     D_right = torch.diag_embed(ph_right)
+
+    if is_2d:
+        R = R.squeeze(0)
+        D_left = D_left.squeeze(0)
+        D_right = D_right.squeeze(0)
+
     return R, D_left, D_right
 
 

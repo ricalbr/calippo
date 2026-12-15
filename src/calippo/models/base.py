@@ -280,7 +280,7 @@ class Mesh(ClementsDecompositionMixin, torch.nn.Module, ABC):
         pass
 
     @abstractmethod
-    def _propagate(self, phases: torch.Tensor) -> torch.Tensor:
+    def _propagate(self, phases: torch.Tensor, M: torch.Tensor | None = None) -> torch.Tensor:
         pass
 
     def _generate_phase_map(self) -> torch.Tensor | None:
@@ -327,23 +327,23 @@ class Mesh(ClementsDecompositionMixin, torch.nn.Module, ABC):
 
         return mix_const.index_copy(0, mix_index, vals).view(N, N, N)
 
-    def _refresh_mixing_layer(self) -> None:
-        """Bring ``self.M`` in sync with ``self.sigma`` for the forward pass, doing the work only when needed.
+    def _refresh_mixing_layer(self) -> torch.Tensor | None:
+        """Bring ``self.M`` in sync with ``self.sigma`` for the forward pass.
 
-        - sigma is being trained (requires grad, grad mode on): rebuild every call, the autograd graph is required.
-        - otherwise (sigma frozen, or evaluation under no_grad): rebuild only if sigma actually changed since the
-          last build, detected through its in-place version counter / storage pointer.
+        - sigma is being trained (requires grad, grad mode on): return freshly computed M
+          to preserve autograd graph (do not assign to buffer).
+        - otherwise (sigma frozen, or evaluation under no_grad): rebuild only if sigma
+          actually changed since last build, update buffer, return None to use buffer.
         """
         sigma = self.sigma
         if sigma.requires_grad and torch.is_grad_enabled():
-            self.M = self._compute_mixing_layer()
-            self._M_key = None
-            return
+            return self._compute_mixing_layer()
         key = (sigma._version, sigma.data_ptr(), sigma.device)
         if key != self._M_key:
             with torch.no_grad():
                 self.M = self._compute_mixing_layer()
             self._M_key = key
+        return None
 
     def read_calibration(self, file_name: str) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
         """
@@ -507,67 +507,6 @@ class Mesh(ClementsDecompositionMixin, torch.nn.Module, ABC):
 
     @staticmethod
     @torch.no_grad()
-    # def minimize_currents(target_diff, xtalk, max_iter=20, n_bisect=30, rtol=1e-3):
-    #     """
-    #     For every column b of target_diff (n, B) find the integer vector k_b such that
-    #
-    #         I2_b = inv(xtalk) @ (target_diff_b + 2*pi*k_b)  >=  0
-    #
-    #     has the smallest max(I2_b) (L_inf norm of the squared currents) that the search finds.
-    #
-    #     Each column is bisected on its own upper bound `num`. For a given `num`, k_b is
-    #     built by a fixed-point repair: shift the target by +2*pi where I2 < 0 and by
-    #     -2*pi where I2 > num. Every trial restarts from the best feasible solution found
-    #     so far, and only the columns that still violate something are recomputed.
-    #     A trial is abandoned as soon as an entry cannot be brought back into [0, num]
-    #     by its own 2*pi shift (the repair would only oscillate).
-    #
-    #     Returns I2 with shape (n, B).
-    #     """
-    #     two_pi = 2 * torch.pi
-    #     dtype = target_diff.dtype
-    #     atol = 1e3 * torch.finfo(dtype).eps  # round-off tolerance on the bounds (avoids spurious 2*pi jumps at I2 ~ -1e-16)
-    #
-    #     # xtalk is fixed, so invert once and reuse for every solve
-    #     xtalk_inv = torch.linalg.inv(xtalk)
-    #     step = (two_pi * xtalk_inv.diagonal()).unsqueeze(1)  # change of I2[j] caused by its own +2*pi shift
-    #
-    #     best_target = target_diff.clone()
-    #     best_I2 = xtalk_inv @ target_diff
-    #     lo = torch.zeros(target_diff.shape[1], dtype=dtype, device=target_diff.device)
-    #     hi = torch.full_like(lo, torch.inf)
-    #
-    #     for it in range(n_bisect + 1):
-    #         # first pass: hi = inf -> num = inf, i.e. only the I2 >= 0 constraint (feasible start and first hi)
-    #         num = 0.5 * (lo + hi)
-    #         target, I2 = best_target.clone(), best_I2.clone()
-    #
-    #         for _ in range(max_iter):
-    #             below = I2 < -atol
-    #             above = I2 > num + atol  # num has shape (B,): broadcast along the rows
-    #             stuck = (below & (I2 + step > num + atol)) | (above & (I2 - step < -atol))
-    #             active = (below | above).any(dim=0) & ~stuck.any(dim=0)
-    #             if not active.any():
-    #                 break
-    #             target = target + two_pi * (below.to(dtype) - above.to(dtype))
-    #             I2[:, active] = xtalk_inv @ target[:, active]
-    #
-    #         feasible = ~((I2 < -atol) | (I2 > num + atol)).any(dim=0)
-    #         if it == 0 and not feasible.all():
-    #             raise RuntimeError("No feasible solution found: increase max_iter")
-    #
-    #         best_target = torch.where(feasible, target, best_target)
-    #         best_I2 = torch.where(feasible, I2, best_I2)
-    #         hi = torch.where(feasible, I2.amax(dim=0), hi)  # the true max can be below num
-    #         lo = torch.where(feasible, lo, num)
-    #
-    #         if (hi - lo <= rtol * hi).all():
-    #             break
-    #
-    #     return best_I2.clamp_(min=0)
-
-    @staticmethod
-    @torch.no_grad()
     def minimize_currents(target_diff, xtalk, max_iter=20, n_bisect=50, rtol=1e-3):
         """
         Bisection on the upper bound `num`: find the smallest num such that the
@@ -678,7 +617,13 @@ class Mesh(ClementsDecompositionMixin, torch.nn.Module, ABC):
     ) -> torch.Tensor:
         pass
 
-    def forward(self, currents):
+    def forward(self, currents: torch.Tensor) -> torch.Tensor:
+        # Input validation
+        if currents.shape[-1] != self.n_phases:
+            raise ValueError(
+                f"Dimension mismatch: expected last dimension to be {self.n_phases}, found {currents.shape[-1]}."
+            )
+
         currents = currents.to(device=self.xtalk.device, dtype=self.xtalk.dtype)
 
         # Mask gradients to enforce physical parameters and prevent optimizer artifacts.
@@ -692,11 +637,17 @@ class Mesh(ClementsDecompositionMixin, torch.nn.Module, ABC):
         # Forward propagation uses physical heater basis; _propagate handles placement.
         phases = torch.addmm(sp_active, I2.to(self.device), xt_active.T)
 
-        # update the mixing layer matrix
-        if self.unbalanced_beam_splitters:
-            self._refresh_mixing_layer()
+        # When sigma is trainable, always compute M fresh to preserve autograd graph.
+        # Don't use the buffer self.M in the forward pass when sigma requires grad.
+        if self.unbalanced_beam_splitters and self.sigma.requires_grad and torch.is_grad_enabled():
+            M = self._compute_mixing_layer()
+        else:
+            M = self.M
+            # Refresh buffer if sigma changed (eval mode or sigma frozen)
+            if self.unbalanced_beam_splitters:
+                self._refresh_mixing_layer()
 
-        U = torch.abs(self._propagate(phases)).contiguous()
+        U = torch.abs(self._propagate(phases, M)).contiguous()
         return U
 
     def export_calibration(

@@ -284,7 +284,7 @@ class Clements(Mesh):
         # Each MZI uses the same splitting matrix twice; expand avoids duplicating storage.
         return M_pat.unsqueeze(1).expand(N, 2, N, N).reshape(2 * N, N, N)
 
-    def _propagate(self, phases: torch.Tensor) -> torch.Tensor:
+    def _propagate(self, phases: torch.Tensor, M: torch.Tensor | None = None) -> torch.Tensor:
         """Propagate light through the mesh given remapped phases of shape ``(B, n_phases)``,
         returning a ``(B, N, N)`` view.
 
@@ -302,7 +302,8 @@ class Clements(Mesh):
 
         screens = screens.unbind(0)
         # Every pair of consecutive mixing layers shares the same matrix M[2*p] == M[2*p + 1]
-        Ms = self.M[::2].unbind(0)
+        M_used = M if M is not None else self.M
+        Ms = M_used[::2].unbind(0)
 
         # First layer acts on the identity: (M_0 @ diag(d_0))[i, j] = M_0[i, j] * d_0[j]
         d0 = screens[0].T.contiguous()
@@ -332,7 +333,19 @@ class Clements(Mesh):
         torch.Tensor
             Tensor of phases in ``[0, 2π)`` matching the mesh configuration.
             Shape ``(n_phases,)`` or ``(B, n_phases)``.
+
+        Raises
+        ------
+        ValueError
+            If the last two dimensions of ``U_target`` do not match ``(n_modes, n_modes)``.
         """
+        # Input validation
+        if U_target.shape[-2:] != (self.n_modes, self.n_modes):
+            raise ValueError(
+                f"Dimension mismatch: expected last two dimensions to be ({self.n_modes}, {self.n_modes}), "
+                f"found {U_target.shape[-2:]}."
+            )
+
         return self._clements_phases_from_U(
             U_target=U_target,
             target_infidelity=target_infidelity,
