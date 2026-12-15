@@ -42,6 +42,7 @@ src/**/*.pkl
 src/**/*.pickle
 src/**/data/
 checkpoints/
+outputs/
 
 # Training images
 src/**/*.png
