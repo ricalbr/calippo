@@ -157,7 +157,7 @@ def generate_and_calibrate(
     loader = DataLoader.from_file(
         data_filepath=dataset_path,
         train_ratio=cfg.train_ratio,
-        model=processor,
+        n_params=processor.training_parameters,
         device=device,
     )
 
