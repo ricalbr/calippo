@@ -15,7 +15,6 @@ Bell
 
 from __future__ import annotations
 
-import matplotlib.pyplot as plt
 import torch
 
 from calippo.models.base import Mesh
@@ -111,6 +110,68 @@ class Bell(Mesh):
         sign = torch.where(closer_to_victim, 1, -1)
 
         return (interacts * sign).to(dtype)
+
+    @staticmethod
+    def compute_crosstalk_matrix(
+        n_modes: int,
+        xtalk_ampl: float = 0.06,
+        decay: float = 0.20,
+        dtype: torch.dtype = torch.float64,
+        device: torch.device | None = None,
+    ) -> torch.Tensor:
+        """Compute Bell mesh cross-talk matrix (initial guess for training).
+
+        Phase shifters are arranged in n_modes columns (layers), each with
+        n_modes - 1 shifter slots. The thermal response decays geometrically
+        with waveguide distance, referenced to the bottom waveguide. Differential
+        MZI contributions are taken on the first and last columns.
+
+        Parameters
+        ----------
+        n_modes : int
+            Number of optical modes (even, >= 2).
+        xtalk_ampl : float, optional
+            Self-heating current-squared to phase gain on the heater waveguide in rad/mA2.
+            Default is 0.06 (simulation.py default).
+        decay : float, optional
+            Geometric thermal decay factor per waveguide spacing in (0, 1).
+            Default is 0.20 (simulation.py default).
+        dtype : torch.dtype, optional
+            Floating dtype of the output. Default is torch.float64.
+        device : torch.device or str, optional
+            Device of the output (CPU or CUDA).
+
+        Returns
+        -------
+        torch.Tensor, shape (n_modes * (n_modes - 1), n_modes * (n_modes - 1))
+            The cross-talk matrix; rows and columns of unused shifters are zero
+            (mask = X != 0). Sparsity pattern and signs match _xtalk_sign().
+        """
+        if n_modes < 2 or n_modes % 2 != 0:
+            raise ValueError(f"n_modes must be an even integer >= 2, got {n_modes!r}.")
+
+        N = n_modes
+        device = torch.device(device) if device is not None else torch.device("cpu")
+
+        # Per-column thermal decay across all N waveguides (rows) for each heater (cols)
+        wg = torch.arange(N, device=device, dtype=dtype)
+        heaters = torch.arange(N - 1, device=device, dtype=dtype)
+        dist = (wg[:, None] - heaters[None, :]).abs()  # (N, N - 1)
+        col_response = (xtalk_ampl * (decay**dist)).unsqueeze(0).expand(N, N, N - 1).clone()
+
+        # Subtract the bottom reference waveguide (row N - 1) from every column
+        net_col = col_response[:, :-1, :] - col_response[:, -1:, :]  # (N, N - 1, N - 1)
+
+        # Differential MZI contributions on first column (pairs (2k, 2k+1)) and last column (pairs (2k+1, 2k+2))
+        net_col[0, :-1:2, :] -= net_col[0, 1::2, :]
+        net_col[0, 1::2, :] = 0.0
+        net_col[0, :, 1::2] = 0.0
+
+        net_col[-1, 1::2, :] -= net_col[-1, 2::2, :]
+        net_col[-1, ::2, :] = 0.0
+        net_col[-1, :, ::2] = 0.0
+
+        return torch.block_diag(*net_col.unbind(0))
 
     @staticmethod
     def make_remap(n_modes: int, dtype: torch.dtype = torch.int64) -> torch.Tensor:
@@ -299,9 +360,30 @@ if __name__ == "__main__":
     import time
     import traceback
 
+    import torch
+
     import matplotlib.pyplot as plt
 
     from calippo.tools import fidelity, get_haar_unitary, make_real_border
+
+    # Test compute_crosstalk_matrix
+    print("Testing Bell.compute_crosstalk_matrix...".center(60, '='))
+    for n_modes in [6, 12, 24]:
+        xt = Bell.compute_crosstalk_matrix(n_modes=n_modes, xtalk_ampl=0.06, decay=0.20)
+        sign = Bell._xtalk_sign(n_modes, dtype=torch.float64)
+        mask = sign != 0
+        # Check computed xtalk is a subset of mask (no false positives)
+        assert ((xt != 0) & ~mask).sum() == 0, f"False positive non-zeros for N={n_modes}"
+        # Check signs match where both are non-zero
+        both_nz = (xt != 0) & mask
+        if both_nz.any():
+            assert torch.allclose(torch.sign(xt[both_nz]), sign[both_nz].to(xt.dtype)), f"Sign mismatch for N={n_modes}"
+        # Check diagonal is positive where mask allows
+        diag_mask = mask.diagonal()
+        assert torch.all(xt.diagonal()[diag_mask] > 0), f"Diagonal not positive for N={n_modes}"
+        print(f"  N={n_modes}: shape={xt.shape}, xt_nnz={(xt!=0).sum().item()}, mask_nnz={mask.sum().item()}, diag_mean={xt.diagonal()[diag_mask].mean():.6f}")
+    print("Bell.compute_crosstalk_matrix tests PASSED".center(60, '='))
+    print()
 
     processor = None
 

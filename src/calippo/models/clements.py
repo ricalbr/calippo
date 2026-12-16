@@ -14,7 +14,6 @@ Clements
 
 from __future__ import annotations
 
-import matplotlib.pyplot as plt
 import torch
 
 from calippo.models.base import Mesh
@@ -130,6 +129,89 @@ class Clements(Mesh):
         sign = torch.where(on_or_above_path, 1, -1)
 
         return (interacts * sign).to(dtype)
+
+    @staticmethod
+    def compute_crosstalk_matrix(
+        n_modes: int,
+        xtalk_ampl: float = 0.06,
+        decay: float = 0.20,
+        col_decay: float | None = None,
+        dtype: torch.dtype = torch.float64,
+        device: torch.device | None = None,
+    ) -> torch.Tensor:
+        """Compute Clements mesh cross-talk matrix (initial guess for training).
+
+        Same shape, shifter ordering and sign convention as _xtalk_sign(n_modes):
+        entry [i, j] is the phase change induced on shifter i (the victim) by the
+        power dissipated in shifter j (the aggressor). The non-zero pattern and
+        the signs are identical to the sign matrix; this function only adds the magnitudes.
+
+        Magnitude of a thermal interaction:
+            The aggressor heats the waveguides around it, so its effect on the victim
+            decays with its distance to the victim's light path. The path is traced
+            backwards to the aggressor's layer (the remapping used for the signs),
+            where it sits at waveguide victim.mode + (victim.layer - aggressor.layer) / 2:
+
+                |X[i, j]| = diag * decay ** d_y * col_decay ** d_col
+
+                d_y   = |aggressor.mode - path position|            waveguide pitches
+                d_col = (victim.layer - aggressor.layer) / 2         columns upstream
+
+            so the self term is diag, an aggressor on the path one column upstream
+            (or half a pitch off it one layer upstream) gives diag * decay, and
+            neighbours in the same layer (2 waveguides apart) give diag * decay**2.
+
+        Parameters
+        ----------
+        n_modes : int
+            Number of optical modes (even, >= 2).
+        xtalk_ampl : float, optional
+            Self term of a shifter (phase per unit power). Default: 0.06 (simulation.py default).
+        decay : float, optional
+            Drop factor per waveguide pitch. Default 0.20 (simulation.py default).
+        col_decay : float, optional
+            Drop factor per column along the light path. Defaults to decay.
+        dtype : torch.dtype, optional
+            Floating dtype of the output. Default is torch.float64.
+        device : torch.device or str, optional
+            Device of the output (CPU or CUDA).
+
+        Returns
+        -------
+        torch.Tensor, shape (n_modes * (n_modes - 1), n_modes * (n_modes - 1))
+            The cross-talk matrix; rows and columns of unused shifters are zero.
+        """
+        if n_modes < 2 or n_modes % 2 != 0:
+            raise ValueError(f"n_modes must be an even integer >= 2, got {n_modes!r}.")
+        col_decay = decay if col_decay is None else col_decay
+        unused_external_cols = 2  # the first two columns of external shifters only set the input phases
+        device = torch.device(device) if device is not None else torch.device("cpu")
+
+        pairs = [(c, m) for c in range(n_modes) for m in range(c % 2, n_modes - 1, 2)]
+        n = len(pairs)
+        col, mode_idx = zip(*pairs)  # column and mode index of each MZI
+        layer = torch.tensor([2 * c + 1 for c in col] + [2 * c for c in col], device=device)
+        mode = torch.tensor(list(mode_idx) * 2, device=device)
+        is_internal = torch.tensor([True] * n + [False] * n, device=device)
+        used = torch.tensor([True] * n + [c >= unused_external_cols for c in col], device=device)
+
+        # rows are victims, columns are aggressors
+        victim_layer, aggressor_layer = layer[:, None], layer[None, :]
+        victim_mode, aggressor_mode = mode[:, None], mode[None, :]
+
+        # who interacts with whom (as in the sign matrix)
+        reach = torch.clamp(layer - 2 * (n_modes - 1 - mode), min=2 * (unused_external_cols - 1))[:, None]
+        internal_victim = is_internal[:, None] & is_internal[None, :] & (victim_layer == aggressor_layer)
+        external_victim = ~is_internal[:, None] & (reach <= aggressor_layer) & (aggressor_layer <= victim_layer)
+        interacts = (internal_victim | external_victim) & used[:, None] & used[None, :]
+
+        # victim's light path at the aggressor's layer (doubled waveguide index, stays in integers): sign and distance
+        path = 2 * victim_mode + (victim_layer - aggressor_layer)
+        sign = torch.where(2 * aggressor_mode <= path, 1.0, -1.0).to(dtype)
+        d_y = (2 * aggressor_mode - path).abs().to(dtype) / 2
+        d_col = (victim_layer - aggressor_layer).to(dtype) / 2
+
+        return interacts * sign * (xtalk_ampl * decay ** d_y * col_decay ** d_col)
 
     @property
     def n_mixing_layers(self) -> int:
@@ -264,9 +346,30 @@ if __name__ == "__main__":
     import time
     import traceback
 
+    import torch
+
     import matplotlib.pyplot as plt
 
     from calippo.tools import fidelity, get_haar_unitary, make_real_border
+
+    # Test compute_crosstalk_matrix
+    print("Testing Clements.compute_crosstalk_matrix...".center(60, '='))
+    for n_modes in [6, 12, 24]:
+        xt = Clements.compute_crosstalk_matrix(n_modes=n_modes, xtalk_ampl=0.06, decay=0.20)
+        sign = Clements._xtalk_sign(n_modes, dtype=torch.float64)
+        mask = sign != 0
+        # Check computed xtalk is a subset of mask (no false positives)
+        assert ((xt != 0) & ~mask).sum() == 0, f"False positive non-zeros for N={n_modes}"
+        # Check signs match where both are non-zero
+        both_nz = (xt != 0) & mask
+        if both_nz.any():
+            assert torch.allclose(torch.sign(xt[both_nz]), sign[both_nz].to(xt.dtype)), f"Sign mismatch for N={n_modes}"
+        # Check diagonal is positive where mask allows
+        diag_mask = mask.diagonal()
+        assert torch.all(xt.diagonal()[diag_mask] > 0), f"Diagonal not positive for N={n_modes}"
+        print(f"  N={n_modes}: shape={xt.shape}, xt_nnz={(xt!=0).sum().item()}, mask_nnz={mask.sum().item()}, diag_mean={xt.diagonal()[diag_mask].mean():.6f}")
+    print("Clements.compute_crosstalk_matrix tests PASSED".center(60, '='))
+    print()
 
     processor = None
 

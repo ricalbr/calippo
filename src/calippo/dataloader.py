@@ -104,6 +104,7 @@ class DataLoader:
         model: Optional[Mesh] = None,
         shuffle: bool = True,
         device: torch.device | str | None = None,
+        preprocess: bool = True,
     ):
         """
         Initialize DataLoader from pre-loaded tensors.
@@ -126,6 +127,9 @@ class DataLoader:
             Whether to shuffle data each epoch.
         device : torch.device | str, optional
             Device for tensors. If None, uses currents' device.
+        preprocess : bool, default=True
+            If True, apply Sinkhorn preprocessing to synthetic data.
+            If False, use targets directly (for pre-processed or real experimental data).
         """
         if len(currents) != len(targets):
             raise ValueError("currents and targets must have the same length")
@@ -141,6 +145,7 @@ class DataLoader:
         self.train_ratio = train_ratio
         self.shuffle = shuffle
         self.model = model
+        self.preprocess = preprocess
 
         # Split into train/test
         self._split_data()
@@ -161,12 +166,18 @@ class DataLoader:
         total_samples = len(self.currents)
         n_train = int(total_samples * self.train_ratio)
 
-        # Preprocess targets: make real border + sinkhorn + abs
-        # (This is done on the full targets before split for consistency)
-        u_th, *_ = make_real_border(self.targets_th)
-        processed_targets = torch.sqrt(sinkhorn(self.targets)[0]).abs()
+        if self.preprocess:
+            # Synthetic data: preprocess targets with sinkhorn to match theoretical unitary
+            u_th, *_ = make_real_border(self.targets_th)
+            processed_targets = torch.sqrt(sinkhorn(self.targets)[0]).abs()
+            baseline = amplitude_fidelity(u_th.abs(), processed_targets).mean().item()
+        else:
+            # Real experimental data or pre-processed: use targets directly
+            u_th = self.targets_th
+            processed_targets = self.targets.abs()
+            baseline = None  # No theoretical baseline available
+            Log.info("Skipping Sinkhorn preprocessing (preprocess=False)")
 
-        baseline = amplitude_fidelity(u_th.abs(), processed_targets).mean().item()
         Log.data_loaded(total_samples, n_train, total_samples - n_train, baseline)
 
         self.train_currents = self.currents[:n_train]
@@ -197,6 +208,7 @@ class DataLoader:
         model: Optional[Mesh] = None,
         shuffle: bool = True,
         device: torch.device | str | None = None,
+        preprocess: bool = True,
     ) -> DataLoader:
         """Create DataLoader from a pickle file.
 
@@ -214,6 +226,9 @@ class DataLoader:
             Whether to shuffle training data each epoch.
         device : torch.device | str, optional
             Device for tensors. If None, uses CUDA if available else CPU.
+        preprocess : bool, default=True
+            If True, apply Sinkhorn preprocessing to synthetic data.
+            If False, use targets directly (for pre-processed or real experimental data).
 
         Returns
         -------
@@ -242,6 +257,7 @@ class DataLoader:
             model=model,
             shuffle=shuffle,
             device=device,
+            preprocess=preprocess,
         )
 
     @property

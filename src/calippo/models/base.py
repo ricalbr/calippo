@@ -99,24 +99,8 @@ class Mesh(ClementsDecompositionMixin, torch.nn.Module, ABC):
         self._build_mixing_structure()
         self._M_key = None  # cache key of the last mixing-layer build (see _refresh_mixing_layer)
 
-        # Populates xtalk, static phases, nl_factor, and beam splitters angle
-        self.calibration_file = calibration_file
-        if calibration_file is not None:
-            sp, xt, nl, sigma = self.read_calibration(calibration_file)
-        else:
-            sp = torch.zeros(self.n_phases, dtype=self.dtype)
-            xt = torch.eye(self.n_phases, dtype=self.dtype) * self.xtalk_mask.to(self.dtype)
-            nl = torch.zeros(self.n_phases, dtype=self.dtype)
-            sigma = torch.pi / 4 * torch.ones(self.n_phases // 2, dtype=self.dtype)
-
-        # Register as torch.nn.Parameters to enable training
-        self.static_phases = torch.nn.Parameter(sp)
-        self.xtalk = torch.nn.Parameter(xt)
-        self.nl_factor = torch.nn.Parameter(nl)
-        self.sigma = torch.nn.Parameter(sigma)
-
-        with torch.no_grad():
-            self.register_buffer("M", self._compute_mixing_layer(), persistent=False)
+        # Initialize processor parameters (static_phases, xtalk, nl_factor, sigma, M)
+        self.initialize_processor(calibration_file=calibration_file)
 
         # Move all the parameters and buffers to the selected device
         self.to(get_device(device))  # moves parameters and every registered buffer (masks, M, lookup tables)
@@ -133,6 +117,45 @@ class Mesh(ClementsDecompositionMixin, torch.nn.Module, ABC):
                 dtype=self.dtype,
                 xtalk_nz=int(self.xtalk_mask.sum().item()),
             )
+
+    def initialize_processor(self, calibration_file: str | None = None) -> None:
+        """Initialize or re-initialize processor parameters.
+
+        This method orchestrates the parameter initialization flow:
+        - If calibration_file is provided, reads calibration data
+        - Otherwise, computes initial cross-talk matrix using architecture-specific method
+        - Registers all parameters (static_phases, xtalk, nl_factor, sigma)
+        - Computes initial mixing layer M
+
+        Parameters
+        ----------
+        calibration_file : str, optional
+            Path to a pickle file containing hardware calibration data.
+            If None, an ideal calibration with architecture-specific cross-talk is initialized.
+        """
+        if calibration_file is not None:
+            sp, xt, nl, sigma = self.read_calibration(calibration_file)
+        else:
+            # Compute architecture-specific initial cross-talk matrix
+            xt = self.compute_crosstalk_matrix(
+                n_modes=self.n_modes,
+                dtype=self.dtype,
+                device=self.device,
+            )
+            # Apply mask to ensure sparsity pattern matches architecture
+            xt = xt * self.xtalk_mask.to(self.dtype)
+            sp = torch.zeros(self.n_phases, dtype=self.dtype, device=self.device)
+            nl = torch.zeros(self.n_phases, dtype=self.dtype, device=self.device)
+            sigma = torch.pi / 4 * torch.ones(self.n_phases // 2, dtype=self.dtype, device=self.device)
+
+        # Register as torch.nn.Parameters to enable training
+        self.static_phases = torch.nn.Parameter(sp)
+        self.xtalk = torch.nn.Parameter(xt)
+        self.nl_factor = torch.nn.Parameter(nl)
+        self.sigma = torch.nn.Parameter(sigma)
+
+        with torch.no_grad():
+            self.register_buffer("M", self._compute_mixing_layer(), persistent=False)
 
     @property
     def training_parameters(self) -> int:
@@ -187,6 +210,37 @@ class Mesh(ClementsDecompositionMixin, torch.nn.Module, ABC):
         -------
         torch.Tensor
             A tensor of shape ``(n_phases, n_phases)`` with entries in ``{-1, 0, +1}``.
+        """
+        pass
+
+    @staticmethod
+    @abstractmethod
+    def compute_crosstalk_matrix(
+        n_modes: int,
+        xtalk_ampl: float = 0.06,
+        decay: float = 0.20,
+        **kwargs,
+    ) -> torch.Tensor:
+        """Compute initial cross-talk matrix for this architecture.
+
+        Returns a matrix with the same sparsity pattern and signs as xtalk_sign,
+        with physically plausible magnitudes.
+
+        Parameters
+        ----------
+        n_modes : int
+            Number of optical modes.
+        xtalk_ampl : float, optional
+            Self-heating current-squared to phase gain (rad/mA2). Default 0.06.
+        decay : float, optional
+            Geometric thermal decay factor per waveguide spacing. Default 0.20.
+        **kwargs
+            Architecture-specific additional parameters (e.g., col_decay for Clements).
+
+        Returns
+        -------
+        torch.Tensor
+            Cross-talk matrix of shape (n_phases, n_phases) matching xtalk_sign sparsity/signs.
         """
         pass
 
@@ -634,9 +688,8 @@ class Mesh(ClementsDecompositionMixin, torch.nn.Module, ABC):
         I2 = currents**2
         if self.non_linear:
             I2 = I2 * (1 + (self.nl_factor * self.static_phases_mask) * I2)  # type: ignore[operator]
-        if self.phase_map is not None:
-            xt_active = self.phase_map @ xt_active
-            sp_active = self.phase_map @ sp_active
+        # phase_map is ONLY for decomposition (phases_from_U / U_from_phases).
+        # Forward propagation uses physical heater basis; _propagate handles placement.
         phases = torch.addmm(sp_active, I2.to(self.device), xt_active.T)
 
         # update the mixing layer matrix
@@ -670,22 +723,22 @@ class Mesh(ClementsDecompositionMixin, torch.nn.Module, ABC):
         dtype = self.dtype
 
         def param(name: str) -> torch.Tensor:
-            return source[name].detach().to(dtype=dtype)
+            return source[name].detach().to(dtype=dtype, device="cpu")
 
         static = param("static_phases")
         xtalk = param("xtalk")
         nl_factor = param("nl_factor")
 
-        sp_mask = self.static_phases_mask.detach().to(dtype=dtype)
-        xt_mask = self.xtalk_mask.detach().to(dtype=dtype)
+        sp_mask = self.static_phases_mask.detach().to(dtype=dtype, device="cpu")
+        xt_mask = self.xtalk_mask.detach().to(dtype=dtype, device="cpu")
 
         calibration = {
             "N": int(self.n_modes),
             "n_heaters": int(self.n_phases),
-            "static_phases": torch.remainder(static * sp_mask, 2 * torch.pi).cpu().numpy(),
-            "xt_matrix": (xtalk * xt_mask).cpu().numpy(),
-            "nl_factor": (nl_factor * sp_mask.to(nl_factor.device)).cpu().numpy(),
-            "sigma": param("sigma").cpu().numpy(),
+            "static_phases": torch.remainder(static * sp_mask, 2 * torch.pi).numpy(),
+            "xt_matrix": (xtalk * xt_mask).numpy(),
+            "nl_factor": (nl_factor * sp_mask).numpy(),
+            "sigma": param("sigma").numpy(),
         }
 
         path = pathlib.Path(path)
