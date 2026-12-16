@@ -25,9 +25,7 @@ class TestGenerateRandomCalibration:
             device=device,
             verbose=False,
         )
-        sp, xt, nl, sigma = generate_random_calibration(
-            model, xtalk_ampl=0.06, decay_factor=0.2, noise=0.05
-        )
+        sp, xt, nl, sigma = generate_random_calibration(model, xtalk_ampl=0.06, decay_factor=0.2, noise=0.05)
         assert sp.shape == (model.n_phases,)
         assert xt.shape == (model.n_phases, model.n_phases)
         assert nl.shape == (model.n_phases,)
@@ -35,7 +33,9 @@ class TestGenerateRandomCalibration:
 
     @pytest.mark.parametrize("n_modes", [6, 12])
     @pytest.mark.parametrize("arch_cls", [Bell, Clements])
-    def test_generate_random_calibration_masks_respected(self, n_modes: int, arch_cls, dtype: torch.dtype, device: torch.device):
+    def test_generate_random_calibration_masks_respected(
+        self, n_modes: int, arch_cls, dtype: torch.dtype, device: torch.device
+    ):
         """Test generated calibration respects architecture masks."""
         model = arch_cls(
             n_modes=n_modes,
@@ -56,7 +56,9 @@ class TestGenerateRandomCalibration:
 
     @pytest.mark.parametrize("n_modes", [6, 12])
     @pytest.mark.parametrize("arch_cls", [Bell, Clements])
-    def test_generate_random_calibration_sign_consistency(self, n_modes: int, arch_cls, dtype: torch.dtype, device: torch.device):
+    def test_generate_random_calibration_sign_consistency(
+        self, n_modes: int, arch_cls, dtype: torch.dtype, device: torch.device
+    ):
         """Test xtalk sign matches xtalk_sign matrix."""
         model = arch_cls(
             n_modes=n_modes,
@@ -120,7 +122,9 @@ class TestGenerateSyntheticDataset:
 
     @pytest.mark.parametrize("n_modes", [6, 12])
     @pytest.mark.parametrize("arch", ["bell", "clements"])
-    def test_generate_synthetic_dataset_creates_files(self, n_modes: int, arch: str, dtype: torch.dtype, tmp_path: pathlib.Path):
+    def test_generate_synthetic_dataset_creates_files(
+        self, n_modes: int, arch: str, dtype: torch.dtype, tmp_path: pathlib.Path
+    ):
         """Test dataset generation creates expected files."""
         cal_path, data_path = generate_synthetic_dataset(
             n_modes=n_modes,
@@ -144,6 +148,7 @@ class TestGenerateSyntheticDataset:
 
         # Load and verify calibration
         import pickle
+
         with open(cal_path, "rb") as f:
             cal = pickle.load(f)
         assert cal["N"] == n_modes
@@ -164,7 +169,9 @@ class TestGenerateSyntheticDataset:
 
     @pytest.mark.parametrize("n_modes", [6, 12])
     @pytest.mark.parametrize("arch", ["bell", "clements"])
-    def test_generate_synthetic_dataset_fidelity(self, n_modes: int, arch: str, dtype: torch.dtype, device: torch.device):
+    def test_generate_synthetic_dataset_fidelity(
+        self, n_modes: int, arch: str, dtype: torch.dtype, device: torch.device
+    ):
         """Test generated dataset has reasonable baseline fidelity."""
         cal_path, data_path = generate_synthetic_dataset(
             n_modes=n_modes,
@@ -175,6 +182,7 @@ class TestGenerateSyntheticDataset:
 
         # Load dataset
         import pickle
+
         with open(data_path, "rb") as f:
             data = pickle.load(f)
 
@@ -191,7 +199,9 @@ class TestGenerateSyntheticDataset:
 
     @pytest.mark.parametrize("n_modes", [6, 12])
     @pytest.mark.parametrize("arch", ["bell", "clements"])
-    def test_generate_synthetic_dataset_reproducible(self, n_modes: int, arch: str, dtype: torch.dtype, tmp_path: pathlib.Path):
+    def test_generate_synthetic_dataset_reproducible(
+        self, n_modes: int, arch: str, dtype: torch.dtype, tmp_path: pathlib.Path
+    ):
         """Test dataset generation is reproducible with same seed."""
         cal_path1, data_path1 = generate_synthetic_dataset(
             n_modes=n_modes,
@@ -207,6 +217,7 @@ class TestGenerateSyntheticDataset:
         )
 
         import pickle
+
         with open(cal_path1, "rb") as f1, open(cal_path2, "rb") as f2:
             cal1 = pickle.load(f1)
             cal2 = pickle.load(f2)
@@ -236,6 +247,7 @@ class TestGenerateSyntheticDataset:
         assert data_path.exists()
 
         import pickle
+
         with open(data_path, "rb") as f:
             data = pickle.load(f)
         assert data["u_the"].shape[0] == 500
@@ -268,6 +280,7 @@ class TestSyntheticDatasetIntegration:
 
         # Load dataset
         import pickle
+
         with open(data_path, "rb") as f:
             data = pickle.load(f)
 
@@ -297,6 +310,7 @@ class TestDataGenerationEdgeCases:
         assert data_path.exists()
 
         import pickle
+
         with open(data_path, "rb") as f:
             data = pickle.load(f)
         # N=2: n_phases = 2*1 = 2
@@ -312,6 +326,7 @@ class TestDataGenerationEdgeCases:
             seed=42,
         )
         import pickle
+
         with open(data_path, "rb") as f:
             data = pickle.load(f)
         u_the = data["u_the"].to(device)

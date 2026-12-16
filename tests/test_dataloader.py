@@ -57,7 +57,7 @@ class TestDataLoaderInitialization:
         )
         return cal_path, data_path
 
-    @pytest.mark.parametrize("n_modes", [6,8,12,24])
+    @pytest.mark.parametrize("n_modes", [6, 8, 12, 24])
     @pytest.mark.parametrize("arch", ["bell", "clements"])
     def test_from_file_auto_batch(self, n_modes: int, arch: str, dtype: torch.dtype, device: torch.device):
         """Test DataLoader.from_file with auto batch size."""
@@ -185,7 +185,7 @@ class TestDataLoaderIteration:
 class TestDataLoaderDataIntegrity:
     """Tests for data integrity and preprocessing."""
 
-    @pytest.mark.parametrize("n_modes", [6,8,12,24])
+    @pytest.mark.parametrize("n_modes", [6, 8, 12, 24])
     @pytest.mark.parametrize("arch", ["bell", "clements"])
     def test_targets_processed(self, n_modes: int, arch: str, dtype: torch.dtype, device: torch.device):
         """Test targets are processed (real border + sinkhorn + sqrt + abs)."""
@@ -209,7 +209,7 @@ class TestDataLoaderDataIntegrity:
         assert (loader.train_targets <= 1.0 + 1e-6).all()
         assert (loader.test_targets <= 1.0 + 1e-6).all()
 
-    @pytest.mark.parametrize("n_modes", [6,8,12,24])
+    @pytest.mark.parametrize("n_modes", [6, 8, 12, 24])
     @pytest.mark.parametrize("arch", ["bell", "clements"])
     def test_train_test_split_ratio(self, n_modes: int, arch: str, dtype: torch.dtype, device: torch.device):
         """Test train/test split respects ratio."""
@@ -223,7 +223,9 @@ class TestDataLoaderDataIntegrity:
         model = mesh_cls(n_modes=n_modes, dtype=dtype, device=device, verbose=False)
 
         for train_ratio in [0.7, 0.8, 0.9]:
-            loader = DataLoader.from_file(data_path, n_params=model.training_parameters, device=device, train_ratio=train_ratio, batch_size=256)
+            loader = DataLoader.from_file(
+                data_path, n_params=model.training_parameters, device=device, train_ratio=train_ratio, batch_size=256
+            )
             total = len(loader.train_currents) + len(loader.test_currents)
             train_frac = len(loader.train_currents) / total
             assert abs(train_frac - train_ratio) < 0.02
@@ -232,7 +234,9 @@ class TestDataLoaderDataIntegrity:
         """Test training data is shuffled but test is not."""
         cal_path, data_path = generate_synthetic_dataset(n_modes=6, arch="bell", dtype=dtype, seed=42)
         model = Bell(n_modes=6, dtype=dtype, device=device, verbose=False)
-        loader = DataLoader.from_file(data_path, n_params=model.training_parameters, device=device, batch_size=256, shuffle=True)
+        loader = DataLoader.from_file(
+            data_path, n_params=model.training_parameters, device=device, batch_size=256, shuffle=True
+        )
 
         # Get two epochs of training data
         epoch1 = []
@@ -259,7 +263,9 @@ class TestDataLoaderDataIntegrity:
         """Test shuffle=False gives consistent order."""
         cal_path, data_path = generate_synthetic_dataset(n_modes=6, arch="bell", dtype=dtype, seed=42)
         model = Bell(n_modes=6, dtype=dtype, device=device, verbose=False)
-        loader = DataLoader.from_file(data_path, n_params=model.training_parameters, device=device, batch_size=256, shuffle=False)
+        loader = DataLoader.from_file(
+            data_path, n_params=model.training_parameters, device=device, batch_size=256, shuffle=False
+        )
 
         epoch1 = []
         epoch2 = []

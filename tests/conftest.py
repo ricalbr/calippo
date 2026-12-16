@@ -50,8 +50,10 @@ def set_seed(seed: int) -> None:
     """Set random seeds before each test for reproducibility."""
     torch.manual_seed(seed)
     import numpy as np
+
     np.random.seed(seed)
     import random
+
     random.seed(seed)
 
 

@@ -494,16 +494,12 @@ class Mesh(ClementsDecompositionMixin, torch.nn.Module, ABC):
         if phases.shape[-1] != self.n_phases:
             raise ValueError(f"Dimension mismatch: expected {self.n_phases} elements, found {phases.shape[-1]}.")
 
-        is_1d = phases.ndim == 1
-
         phases = phases.to(device=self.device, dtype=self.dtype)
-        if is_1d:
-            phases = phases.unsqueeze(0)
         if self.phase_map is not None:
             phases = phases @ self.phase_map.T
 
         U = self._propagate(phases).contiguous()
-        return U.squeeze(0) if is_1d else U
+        return U
 
     @staticmethod
     @torch.no_grad()
@@ -596,8 +592,8 @@ class Mesh(ClementsDecompositionMixin, torch.nn.Module, ABC):
         I2_eff = self.minimize_currents(target_diff, xtalk).T
 
         # Closed-form inversion of the non-linear relation assuming nl_factor > 0
-        if self.non_linear:
-            nl_factor = self.nl_factor[self.static_phases_mask].to(dtype)  # type: ignore[operator]
+        nl_factor = self.nl_factor[self.static_phases_mask].to(dtype)  # type: ignore[operator]
+        if self.non_linear and (nl_factor > 1e-10).all(): # avoid division by small nl_factors
             I2 = (-1 + torch.sqrt(1 + 4 * nl_factor * I2_eff)) / (2 * nl_factor)
         else:
             I2 = I2_eff
