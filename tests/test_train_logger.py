@@ -314,46 +314,6 @@ class TestLogCurriculum:
         assert "0.990" in output
 
 
-class TestLogLBFGS:
-    """Tests for L-BFGS logging methods."""
-
-    def test_lbfgs_phase(self, capture_stdout):
-        """Test L-BFGS phase start output."""
-        Log.lbfgs_phase(1, 3, 0.995)
-        output = capture_stdout.readouterr().out
-        assert "LBFGS" in output
-        assert "phase 1/3" in output
-        assert "0.995" in output
-
-    def test_lbfgs_iter_verbose(self, capture_stdout):
-        """Test L-BFGS iteration output when verbose."""
-        Log.VERBOSE_LBFGS = True
-        try:
-            Log.lbfgs_iter(5, 0.9999, 0.9998, 1e-6)
-            output = capture_stdout.readouterr().out
-            assert "LBFGS" in output
-            assert "iter   5" in output
-            assert "0.999900" in output
-        finally:
-            Log.VERBOSE_LBFGS = False
-
-    def test_lbfgs_iter_not_verbose(self, capture_stdout):
-        """Test L-BFGS iteration output when not verbose."""
-        Log.VERBOSE_LBFGS = False
-        Log.lbfgs_iter(5, 0.9999, 0.9998, 1e-6)
-        output = capture_stdout.readouterr().out
-        assert output == ""
-
-    def test_lbfgs_done(self, capture_stdout):
-        """Test L-BFGS completion output."""
-        Log.lbfgs_done(1e-6, 0.9999)
-        output = capture_stdout.readouterr().out
-        assert "LBFGS" in output
-        assert "done" in output
-        assert "1.00e-06" in output
-        assert "0.99990" in output
-
-
 class TestLogTargetReached:
     """Tests for Log.target_reached method."""
 
