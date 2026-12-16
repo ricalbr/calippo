@@ -57,7 +57,7 @@ class TestDataLoaderInitialization:
         )
         return cal_path, data_path
 
-    @pytest.mark.parametrize("n_modes", [6, 12])
+    @pytest.mark.parametrize("n_modes", [6,8,12,24])
     @pytest.mark.parametrize("arch", ["bell", "clements"])
     def test_from_file_auto_batch(self, n_modes: int, arch: str, dtype: torch.dtype, device: torch.device):
         """Test DataLoader.from_file with auto batch size."""
@@ -185,7 +185,7 @@ class TestDataLoaderIteration:
 class TestDataLoaderDataIntegrity:
     """Tests for data integrity and preprocessing."""
 
-    @pytest.mark.parametrize("n_modes", [6, 12])
+    @pytest.mark.parametrize("n_modes", [6,8,12,24])
     @pytest.mark.parametrize("arch", ["bell", "clements"])
     def test_targets_processed(self, n_modes: int, arch: str, dtype: torch.dtype, device: torch.device):
         """Test targets are processed (real border + sinkhorn + sqrt + abs)."""
@@ -209,7 +209,7 @@ class TestDataLoaderDataIntegrity:
         assert (loader.train_targets <= 1.0 + 1e-6).all()
         assert (loader.test_targets <= 1.0 + 1e-6).all()
 
-    @pytest.mark.parametrize("n_modes", [6, 12])
+    @pytest.mark.parametrize("n_modes", [6,8,12,24])
     @pytest.mark.parametrize("arch", ["bell", "clements"])
     def test_train_test_split_ratio(self, n_modes: int, arch: str, dtype: torch.dtype, device: torch.device):
         """Test train/test split respects ratio."""

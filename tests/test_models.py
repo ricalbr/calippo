@@ -87,7 +87,7 @@ class TestModelParameters:
 class TestForwardPropagation:
     """Tests for forward propagation and phase/current conversions."""
 
-    @pytest.mark.parametrize("n_modes", [6, 12])
+    @pytest.mark.parametrize("n_modes", [6,8,12,20,24,32,48])
     @pytest.mark.parametrize("arch_cls", [Bell, Clements])
     def test_forward_shape(self, n_modes: int, arch_cls, dtype: torch.dtype, device: torch.device):
         """Test forward pass output shape."""
@@ -105,7 +105,7 @@ class TestForwardPropagation:
         assert U.shape == (batch_size, n_modes, n_modes)
         assert U.dtype == model.dtype
 
-    @pytest.mark.parametrize("n_modes", [6, 12])
+    @pytest.mark.parametrize("n_modes", [6,8,12,20,24,32,48])
     @pytest.mark.parametrize("arch_cls", [Bell, Clements])
     def test_forward_single_sample(self, n_modes: int, arch_cls, dtype: torch.dtype, device: torch.device):
         """Test forward pass with single sample (1D input)."""
@@ -121,7 +121,7 @@ class TestForwardPropagation:
         U = model(currents)
         assert U.shape == (1, n_modes, n_modes)
 
-    @pytest.mark.parametrize("n_modes", [6, 12])
+    @pytest.mark.parametrize("n_modes", [6,8,12,20,24,32,48])
     @pytest.mark.parametrize("arch_cls", [Bell, Clements])
     def test_phases_from_currents(self, n_modes: int, arch_cls, dtype: torch.dtype, device: torch.device):
         """Test current to phase conversion."""
@@ -138,7 +138,7 @@ class TestForwardPropagation:
         assert phases.shape == (8, model.n_phases)
         assert (phases >= 0).all() and (phases < 2 * torch.pi).all()
 
-    @pytest.mark.parametrize("n_modes", [6, 12])
+    @pytest.mark.parametrize("n_modes", [6,8,12,20,24,32,48])
     @pytest.mark.parametrize("arch_cls", [Bell, Clements])
     def test_U_from_phases(self, n_modes: int, arch_cls, dtype: torch.dtype, device: torch.device):
         """Test phase to unitary conversion."""
@@ -159,7 +159,7 @@ class TestForwardPropagation:
 class TestDecomposition:
     """Tests for unitary decomposition (phases_from_U)."""
 
-    @pytest.mark.parametrize("n_modes", [6, 12])
+    @pytest.mark.parametrize("n_modes", [6,8,12,20,24,32,48])
     @pytest.mark.parametrize("arch_cls", [Bell, Clements])
     def test_phases_from_U_single(self, n_modes: int, arch_cls, dtype: torch.dtype, device: torch.device):
         """Test decomposition of single unitary matrix."""
@@ -176,7 +176,7 @@ class TestDecomposition:
         phases = model.phases_from_U(U_target)
         assert phases.shape == (model.n_phases,)
 
-    @pytest.mark.parametrize("n_modes", [6, 12])
+    @pytest.mark.parametrize("n_modes", [6,8,12,20,24,32,48])
     @pytest.mark.parametrize("arch_cls", [Bell, Clements])
     def test_phases_from_U_batch(self, n_modes: int, arch_cls, dtype: torch.dtype, device: torch.device):
         """Test decomposition of batch of unitary matrices."""
@@ -193,7 +193,7 @@ class TestDecomposition:
         phases = model.phases_from_U(U_target)
         assert phases.shape == (batch_size, model.n_phases)
 
-    @pytest.mark.parametrize("n_modes", [6, 12])
+    @pytest.mark.parametrize("n_modes", [6,8,12,20,24,32,48])
     @pytest.mark.parametrize("arch_cls", [Bell, Clements])
     def test_decomposition_fidelity(self, n_modes: int, arch_cls, dtype: torch.dtype, device: torch.device):
         """Test that decomposition produces correct unitaries (high fidelity)."""
@@ -210,12 +210,16 @@ class TestDecomposition:
         U_target = get_haar_unitary(n_modes, batch_size=batch_size, dtype=dtype, device=device)
         U_target_real, _, _ = make_real_border(U_target)
 
+        # forward
         phases = model.phases_from_U(U_target_real)
-        currents = model.currents_from_phases(phases)
+        currents = model.currents_from_phases(phases) # -> bug here
+
+        # backward
         phases_exp = model.phases_from_currents(currents)
         U_exp = model.U_from_phases(phases_exp)
-        # U_exp_real, _, _ = make_real_border(U_exp)
+        U_exp, *_ = make_real_border(U_exp)
 
+        # fidelity
         fids = fidelity(U_target_real, U_exp)
         amp_fids = amplitude_fidelity(U_target_real, U_exp)
 
@@ -230,7 +234,7 @@ class TestDecomposition:
 class TestCurrentFromPhases:
     """Tests for current from phases inversion."""
 
-    @pytest.mark.parametrize("n_modes", [6, 12])
+    @pytest.mark.parametrize("n_modes", [6,8,12,20,24,32,48])
     @pytest.mark.parametrize("arch_cls", [Bell, Clements])
     def test_currents_from_phases_roundtrip(self, n_modes: int, arch_cls, dtype: torch.dtype, device: torch.device):
         """Test phases -> currents -> phases roundtrip."""
@@ -252,7 +256,7 @@ class TestCurrentFromPhases:
         diff = torch.minimum(diff, 2 * torch.pi - diff)
         assert diff.max() < 1e-4, f"Phase roundtrip error too large: {diff.max():.6f}"
 
-    @pytest.mark.parametrize("n_modes", [6, 12])
+    @pytest.mark.parametrize("n_modes", [6,8,12,20,24,32,48])
     @pytest.mark.parametrize("arch_cls", [Bell, Clements])
     def test_currents_from_phases_positive(self, n_modes: int, arch_cls, dtype: torch.dtype, device: torch.device):
         """Test that computed currents are non-negative."""
@@ -272,7 +276,7 @@ class TestCurrentFromPhases:
 class TestCalibrationExportLoad:
     """Tests for calibration export and loading."""
 
-    @pytest.mark.parametrize("n_modes", [6, 12])
+    @pytest.mark.parametrize("n_modes", [6,8,12,20,24,32,48])
     @pytest.mark.parametrize("arch_cls", [Bell, Clements])
     def test_export_load_calibration(self, n_modes: int, arch_cls, dtype: torch.dtype, device: torch.device, tmp_path):
         """Test exporting and loading calibration preserves model state."""
