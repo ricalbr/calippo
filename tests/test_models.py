@@ -1,0 +1,336 @@
+"""Tests for the photonic processor models (Bell and Clements)."""
+
+import pytest
+import torch
+
+from calippo.models import Bell, Clements
+from calippo.tools import get_haar_unitary, make_real_border, fidelity, amplitude_fidelity
+
+
+class TestModelInitialization:
+    """Tests for model initialization and basic properties."""
+
+    @pytest.mark.parametrize("n_modes", [6, 8, 12, 20])
+    @pytest.mark.parametrize("arch_cls", [Bell, Clements])
+    def test_initialization(self, n_modes: int, arch_cls, dtype: torch.dtype, device: torch.device):
+        """Test that models initialize correctly for various mode counts."""
+        model = arch_cls(
+            n_modes=n_modes,
+            non_linear=True,
+            unbalanced_beam_splitters=True,
+            dtype=dtype,
+            device=device,
+            verbose=False,
+        )
+        assert model.n_modes == n_modes
+        assert model.n_phases == n_modes * (n_modes - 1)
+        assert model.n_used_phases == (n_modes - 1) ** 2
+        assert model.non_linear is True
+        assert model.unbalanced_beam_splitters is True
+        assert model.dtype == dtype
+        assert model.device.type == device.type
+
+    @pytest.mark.parametrize("n_modes", [6, 12, 20])
+    def test_architecture_name(self, n_modes: int, dtype: torch.dtype, device: torch.device):
+        """Test architecture property returns correct name."""
+        bell = Bell(n_modes=n_modes, dtype=dtype, device=device, verbose=False)
+        clements = Clements(n_modes=n_modes, dtype=dtype, device=device, verbose=False)
+        assert bell.architecture == "Bell"
+        assert clements.architecture == "Clements"
+
+    def test_odd_modes_raises(self, dtype: torch.dtype, device: torch.device):
+        """Test that odd n_modes is adjusted to even."""
+        # Should not raise, but adjust
+        model = Bell(n_modes=7, dtype=dtype, device=device, verbose=False)
+        assert model.n_modes == 6
+
+
+class TestModelParameters:
+    """Tests for model parameter counting and masks."""
+
+    @pytest.mark.parametrize("n_modes", [6, 12, 20])
+    @pytest.mark.parametrize("arch_cls", [Bell, Clements])
+    def test_training_parameters_count(self, n_modes: int, arch_cls, dtype: torch.dtype, device: torch.device):
+        """Test training_parameters property counts correctly."""
+        model = arch_cls(
+            n_modes=n_modes,
+            non_linear=True,
+            unbalanced_beam_splitters=True,
+            dtype=dtype,
+            device=device,
+            verbose=False,
+        )
+        # Expected count based on actual implementation:
+        # - static_phases: only used (masked) phases are trainable
+        # - xtalk: all non-zero elements in the mask
+        # - nl_factor: used phases when non_linear is True
+        # - sigma: half the phases when unbalanced_beam_splitters is True
+        expected = int(model.static_phases_mask.sum().item())
+        expected += int(model.xtalk_mask.sum().item())
+        if model.non_linear:
+            expected += int(model.static_phases_mask.sum().item())
+        if model.unbalanced_beam_splitters:
+            expected += model.n_phases // 2
+        assert model.training_parameters > 0
+        assert model.training_parameters == expected
+
+    @pytest.mark.parametrize("n_modes", [6, 12, 20])
+    @pytest.mark.parametrize("arch_cls", [Bell, Clements])
+    def test_masks_shape(self, n_modes: int, arch_cls, dtype: torch.dtype, device: torch.device):
+        """Test mask shapes are correct."""
+        model = arch_cls(n_modes=n_modes, dtype=dtype, device=device, verbose=False)
+        assert model.static_phases_mask.shape == (model.n_phases,)
+        assert model.xtalk_mask.shape == (model.n_phases, model.n_phases)
+        assert model.xtalk_sign.shape == (model.n_phases, model.n_phases)
+
+
+class TestForwardPropagation:
+    """Tests for forward propagation and phase/current conversions."""
+
+    @pytest.mark.parametrize("n_modes", [6, 12])
+    @pytest.mark.parametrize("arch_cls", [Bell, Clements])
+    def test_forward_shape(self, n_modes: int, arch_cls, dtype: torch.dtype, device: torch.device):
+        """Test forward pass output shape."""
+        model = arch_cls(
+            n_modes=n_modes,
+            non_linear=True,
+            unbalanced_beam_splitters=True,
+            dtype=dtype,
+            device=device,
+            verbose=False,
+        )
+        batch_size = 16
+        currents = torch.rand(batch_size, model.n_phases, dtype=dtype, device=device) * 10
+        U = model(currents)
+        assert U.shape == (batch_size, n_modes, n_modes)
+        assert U.dtype == model.cdtype
+
+    @pytest.mark.parametrize("n_modes", [6, 12])
+    @pytest.mark.parametrize("arch_cls", [Bell, Clements])
+    def test_forward_single_sample(self, n_modes: int, arch_cls, dtype: torch.dtype, device: torch.device):
+        """Test forward pass with single sample (1D input)."""
+        model = arch_cls(
+            n_modes=n_modes,
+            non_linear=True,
+            unbalanced_beam_splitters=True,
+            dtype=dtype,
+            device=device,
+            verbose=False,
+        )
+        currents = torch.rand(model.n_phases, dtype=dtype, device=device) * 10
+        U = model(currents)
+        assert U.shape == (n_modes, n_modes)
+
+    @pytest.mark.parametrize("n_modes", [6, 12])
+    @pytest.mark.parametrize("arch_cls", [Bell, Clements])
+    def test_phases_from_currents(self, n_modes: int, arch_cls, dtype: torch.dtype, device: torch.device):
+        """Test current to phase conversion."""
+        model = arch_cls(
+            n_modes=n_modes,
+            non_linear=True,
+            unbalanced_beam_splitters=True,
+            dtype=dtype,
+            device=device,
+            verbose=False,
+        )
+        currents = torch.rand(8, model.n_phases, dtype=dtype, device=device) * 10
+        phases = model.phases_from_currents(currents)
+        assert phases.shape == (8, model.n_phases)
+        assert (phases >= 0).all() and (phases < 2 * torch.pi).all()
+
+    @pytest.mark.parametrize("n_modes", [6, 12])
+    @pytest.mark.parametrize("arch_cls", [Bell, Clements])
+    def test_U_from_phases(self, n_modes: int, arch_cls, dtype: torch.dtype, device: torch.device):
+        """Test phase to unitary conversion."""
+        model = arch_cls(
+            n_modes=n_modes,
+            non_linear=True,
+            unbalanced_beam_splitters=True,
+            dtype=dtype,
+            device=device,
+            verbose=False,
+        )
+        phases = torch.rand(8, model.n_phases, dtype=dtype, device=device) * 2 * torch.pi
+        U = model.U_from_phases(phases)
+        assert U.shape == (8, n_modes, n_modes)
+        assert U.dtype == model.cdtype
+
+
+class TestDecomposition:
+    """Tests for unitary decomposition (phases_from_U)."""
+
+    @pytest.mark.parametrize("n_modes", [6, 12])
+    @pytest.mark.parametrize("arch_cls", [Bell, Clements])
+    def test_phases_from_U_single(self, n_modes: int, arch_cls, dtype: torch.dtype, device: torch.device):
+        """Test decomposition of single unitary matrix."""
+        model = arch_cls(
+            n_modes=n_modes,
+            non_linear=True,
+            unbalanced_beam_splitters=True,
+            dtype=dtype,
+            device=device,
+            verbose=False,
+        )
+        U_target = get_haar_unitary(n_modes, batch_size=1, dtype=dtype, device=device)
+        U_target = U_target.squeeze(0)
+        phases = model.phases_from_U(U_target)
+        assert phases.shape == (model.n_phases,)
+
+    @pytest.mark.parametrize("n_modes", [6, 12])
+    @pytest.mark.parametrize("arch_cls", [Bell, Clements])
+    def test_phases_from_U_batch(self, n_modes: int, arch_cls, dtype: torch.dtype, device: torch.device):
+        """Test decomposition of batch of unitary matrices."""
+        model = arch_cls(
+            n_modes=n_modes,
+            non_linear=True,
+            unbalanced_beam_splitters=True,
+            dtype=dtype,
+            device=device,
+            verbose=False,
+        )
+        batch_size = 32
+        U_target = get_haar_unitary(n_modes, batch_size=batch_size, dtype=dtype, device=device)
+        phases = model.phases_from_U(U_target)
+        assert phases.shape == (batch_size, model.n_phases)
+
+    @pytest.mark.parametrize("n_modes", [6, 12])
+    @pytest.mark.parametrize("arch_cls", [Bell, Clements])
+    def test_decomposition_fidelity(self, n_modes: int, arch_cls, dtype: torch.dtype, device: torch.device):
+        """Test that decomposition produces correct unitaries (high fidelity)."""
+        model = arch_cls(
+            n_modes=n_modes,
+            non_linear=True,
+            unbalanced_beam_splitters=True,
+            dtype=dtype,
+            device=device,
+            verbose=False,
+        )
+        batch_size = 64
+        U_target = get_haar_unitary(n_modes, batch_size=batch_size, dtype=dtype, device=device)
+        U_target_real, _, _ = make_real_border(U_target)
+
+        phases = model.phases_from_U(U_target_real)
+        currents = model.currents_from_phases(phases)
+        phases_exp = model.phases_from_currents(currents)
+        U_exp = model.U_from_phases(phases_exp)
+        U_exp_real, _, _ = make_real_border(U_exp)
+
+        fids = fidelity(U_target_real, U_exp_real)
+        amp_fids = amplitude_fidelity(U_target_real, U_exp_real)
+
+        # Check mean fidelity is high
+        assert fids.mean() > 0.999, f"Mean fidelity {fids.mean():.6f} too low for N={n_modes}"
+        assert amp_fids.mean() > 0.999, f"Mean amp fidelity {amp_fids.mean():.6f} too low for N={n_modes}"
+
+        # Check minimum fidelity is reasonable
+        assert fids.min() > 0.99, f"Min fidelity {fids.min():.6f} too low for N={n_modes}"
+
+
+class TestCurrentFromPhases:
+    """Tests for current from phases inversion."""
+
+    @pytest.mark.parametrize("n_modes", [6, 12])
+    @pytest.mark.parametrize("arch_cls", [Bell, Clements])
+    def test_currents_from_phases_roundtrip(self, n_modes: int, arch_cls, dtype: torch.dtype, device: torch.device):
+        """Test phases -> currents -> phases roundtrip."""
+        model = arch_cls(
+            n_modes=n_modes,
+            non_linear=True,
+            unbalanced_beam_splitters=True,
+            dtype=dtype,
+            device=device,
+            verbose=False,
+        )
+        phases_orig = torch.rand(16, model.n_phases, dtype=dtype, device=device) * 2 * torch.pi
+        currents = model.currents_from_phases(phases_orig)
+        phases_recon = model.phases_from_currents(currents)
+
+        # Phases should match modulo 2π for the used phases only
+        used_mask = model.static_phases_mask
+        diff = torch.remainder(phases_recon[:, used_mask] - phases_orig[:, used_mask], 2 * torch.pi)
+        diff = torch.minimum(diff, 2 * torch.pi - diff)
+        assert diff.max() < 1e-4, f"Phase roundtrip error too large: {diff.max():.6f}"
+
+    @pytest.mark.parametrize("n_modes", [6, 12])
+    @pytest.mark.parametrize("arch_cls", [Bell, Clements])
+    def test_currents_from_phases_positive(self, n_modes: int, arch_cls, dtype: torch.dtype, device: torch.device):
+        """Test that computed currents are non-negative."""
+        model = arch_cls(
+            n_modes=n_modes,
+            non_linear=True,
+            unbalanced_beam_splitters=True,
+            dtype=dtype,
+            device=device,
+            verbose=False,
+        )
+        phases = torch.rand(32, model.n_phases, dtype=dtype, device=device) * 2 * torch.pi
+        currents = model.currents_from_phases(phases)
+        assert (currents >= 0).all(), "Currents should be non-negative"
+
+
+class TestCalibrationExportLoad:
+    """Tests for calibration export and loading."""
+
+    @pytest.mark.parametrize("n_modes", [6, 12])
+    @pytest.mark.parametrize("arch_cls", [Bell, Clements])
+    def test_export_load_calibration(self, n_modes: int, arch_cls, dtype: torch.dtype, device: torch.device, tmp_path):
+        """Test exporting and loading calibration preserves model state."""
+        model = arch_cls(
+            n_modes=n_modes,
+            non_linear=True,
+            unbalanced_beam_splitters=True,
+            dtype=dtype,
+            device=device,
+            verbose=False,
+        )
+        # Modify parameters slightly
+        with torch.no_grad():
+            model.static_phases.add_(0.1)
+            model.xtalk.add_(0.01 * torch.eye(model.n_phases, dtype=dtype, device=device))
+            if model.non_linear:
+                model.nl_factor.fill_(0.001)
+            if model.unbalanced_beam_splitters:
+                model.sigma.fill_(torch.pi / 4 + 0.01)
+
+        cal_path = tmp_path / "test_calibration.pkl"
+        model.export_calibration(cal_path)
+
+        # Create new model and load
+        model2 = arch_cls(
+            n_modes=n_modes,
+            non_linear=True,
+            unbalanced_beam_splitters=True,
+            dtype=dtype,
+            device=device,
+            verbose=False,
+        )
+        model2.load_calibration(cal_path)
+
+        # Check parameters match (only for used/masked elements, since export applies masks)
+        sp_mask = model.static_phases_mask
+        xt_mask = model.xtalk_mask
+        assert torch.allclose(model.static_phases[sp_mask], model2.static_phases[sp_mask], atol=1e-6)
+        assert torch.allclose(model.xtalk[xt_mask], model2.xtalk[xt_mask], atol=1e-6)
+        if model.non_linear:
+            assert torch.allclose(model.nl_factor[sp_mask], model2.nl_factor[sp_mask], atol=1e-6)
+        if model.unbalanced_beam_splitters:
+            assert torch.allclose(model.sigma, model2.sigma, atol=1e-6)
+
+
+class TestModelEquivalence:
+    """Tests comparing Bell and Clements models."""
+
+    @pytest.mark.parametrize("n_modes", [6, 8, 12])
+    def test_same_architecture_produces_same_results(self, n_modes: int, dtype: torch.dtype, device: torch.device):
+        """Two models of same architecture with same params should give same output."""
+        model1 = Bell(n_modes=n_modes, non_linear=True, unbalanced_beam_splitters=True, dtype=dtype, device=device, verbose=False)
+        model2 = Bell(n_modes=n_modes, non_linear=True, unbalanced_beam_splitters=True, dtype=dtype, device=device, verbose=False)
+
+        # Copy params from model1 to model2
+        model2.load_state_dict(model1.state_dict())
+
+        currents = torch.rand(8, model1.n_phases, dtype=dtype, device=device) * 10
+        U1 = model1(currents)
+        U2 = model2(currents)
+
+        assert torch.allclose(U1, U2, atol=1e-6)

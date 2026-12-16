@@ -1,0 +1,321 @@
+"""Tests for synthetic data generation and calibration."""
+
+import pathlib
+
+import pytest
+import torch
+
+from calippo.simulation import generate_random_calibration, generate_random_currents, generate_synthetic_dataset
+from calippo.models import Bell, Clements
+from calippo.tools import amplitude_fidelity, get_device
+
+
+class TestGenerateRandomCalibration:
+    """Tests for generate_random_calibration function."""
+
+    @pytest.mark.parametrize("n_modes", [6, 12, 20])
+    @pytest.mark.parametrize("arch_cls", [Bell, Clements])
+    def test_generate_random_calibration_shapes(self, n_modes: int, arch_cls, dtype: torch.dtype, device: torch.device):
+        """Test generated calibration has correct shapes."""
+        model = arch_cls(
+            n_modes=n_modes,
+            non_linear=True,
+            unbalanced_beam_splitters=True,
+            dtype=dtype,
+            device=device,
+            verbose=False,
+        )
+        sp, xt, nl, sigma = generate_random_calibration(
+            model, xtalk_ampl=0.06, decay_factor=0.2, noise=0.05
+        )
+        assert sp.shape == (model.n_phases,)
+        assert xt.shape == (model.n_phases, model.n_phases)
+        assert nl.shape == (model.n_phases,)
+        assert sigma.shape == (model.n_phases // 2,)
+
+    @pytest.mark.parametrize("n_modes", [6, 12])
+    @pytest.mark.parametrize("arch_cls", [Bell, Clements])
+    def test_generate_random_calibration_masks_respected(self, n_modes: int, arch_cls, dtype: torch.dtype, device: torch.device):
+        """Test generated calibration respects architecture masks."""
+        model = arch_cls(
+            n_modes=n_modes,
+            non_linear=True,
+            unbalanced_beam_splitters=True,
+            dtype=dtype,
+            device=device,
+            verbose=False,
+        )
+        sp, xt, nl, sigma = generate_random_calibration(model, xtalk_ampl=0.06, decay_factor=0.2, noise=0.05)
+
+        # Static phases masked
+        assert torch.allclose(sp * (~model.static_phases_mask.bool()), torch.zeros_like(sp), atol=1e-6)
+        # Xtalk masked
+        assert torch.allclose(xt * (~model.xtalk_mask), torch.zeros_like(xt), atol=1e-6)
+        # NL factor masked
+        assert torch.allclose(nl * (~model.static_phases_mask.bool()), torch.zeros_like(nl), atol=1e-6)
+
+    @pytest.mark.parametrize("n_modes", [6, 12])
+    @pytest.mark.parametrize("arch_cls", [Bell, Clements])
+    def test_generate_random_calibration_sign_consistency(self, n_modes: int, arch_cls, dtype: torch.dtype, device: torch.device):
+        """Test xtalk sign matches xtalk_sign matrix."""
+        model = arch_cls(
+            n_modes=n_modes,
+            non_linear=True,
+            unbalanced_beam_splitters=True,
+            dtype=dtype,
+            device=device,
+            verbose=False,
+        )
+        sp, xt, nl, sigma = generate_random_calibration(model, xtalk_ampl=0.06, decay_factor=0.2, noise=0.05)
+
+        # Check signs match where mask is true
+        xtalk_sign = model.xtalk_sign.to(dtype)
+        masked_xt = xt * model.xtalk_mask.to(dtype)
+        masked_sign = xtalk_sign * model.xtalk_mask.to(dtype)
+
+        # Element-wise product should be positive (same sign) where both non-zero
+        product = masked_xt * masked_sign
+        assert (product[model.xtalk_mask.bool()] >= -1e-6).all(), "Xtalk signs don't match expected pattern"
+
+
+class TestGenerateRandomCurrents:
+    """Tests for generate_random_currents function."""
+
+    @pytest.mark.parametrize("n_modes", [6, 12, 20])
+    @pytest.mark.parametrize("arch_cls", [Bell, Clements])
+    def test_generate_random_currents_single(self, n_modes: int, arch_cls, dtype: torch.dtype, device: torch.device):
+        """Test single current vector generation."""
+        model = arch_cls(n_modes=n_modes, dtype=dtype, device=device, verbose=False)
+        current_ampl = 10.0
+        currents = generate_random_currents(model, current_ampl)
+        assert currents.shape == (model.n_phases,)
+        assert (currents >= 0).all() and (currents <= current_ampl).all()
+
+    @pytest.mark.parametrize("n_modes", [6, 12])
+    @pytest.mark.parametrize("arch_cls", [Bell, Clements])
+    def test_generate_random_currents_batch(self, n_modes: int, arch_cls, dtype: torch.dtype, device: torch.device):
+        """Test batched current generation."""
+        model = arch_cls(n_modes=n_modes, dtype=dtype, device=device, verbose=False)
+        current_ampl = 10.0
+        batch_size = 32
+        currents = generate_random_currents(model, current_ampl, batch_size=batch_size)
+        assert currents.shape == (batch_size, model.n_phases)
+        assert (currents >= 0).all() and (currents <= current_ampl).all()
+
+    def test_generate_random_currents_distribution(self, dtype: torch.dtype, device: torch.device):
+        """Test current distribution is sqrt-uniform (more low currents)."""
+        model = Bell(n_modes=6, dtype=dtype, device=device, verbose=False)
+        current_ampl = 10.0
+        n_samples = 10000
+        currents = generate_random_currents(model, current_ampl, batch_size=n_samples)
+
+        # Mean should be ~2/3 * current_ampl for sqrt-uniform distribution
+        expected_mean = 2 / 3 * current_ampl
+        actual_mean = currents.mean().item()
+        assert abs(actual_mean - expected_mean) / expected_mean < 0.05, f"Mean {actual_mean:.3f} != {expected_mean:.3f}"
+
+
+class TestGenerateSyntheticDataset:
+    """Tests for generate_synthetic_dataset function."""
+
+    @pytest.mark.parametrize("n_modes", [6, 12])
+    @pytest.mark.parametrize("arch", ["bell", "clements"])
+    def test_generate_synthetic_dataset_creates_files(self, n_modes: int, arch: str, dtype: torch.dtype, tmp_path: pathlib.Path):
+        """Test dataset generation creates expected files."""
+        cal_path, data_path = generate_synthetic_dataset(
+            n_modes=n_modes,
+            arch=arch,
+            dtype=dtype,
+            seed=42,
+        )
+        assert cal_path.exists(), f"Calibration file not created: {cal_path}"
+        assert data_path.exists(), f"Dataset file not created: {data_path}"
+
+    @pytest.mark.parametrize("n_modes", [6, 12])
+    @pytest.mark.parametrize("arch", ["bell", "clements"])
+    def test_generate_synthetic_dataset_content(self, n_modes: int, arch: str, dtype: torch.dtype):
+        """Test dataset content has correct structure and shapes."""
+        cal_path, data_path = generate_synthetic_dataset(
+            n_modes=n_modes,
+            arch=arch,
+            dtype=dtype,
+            seed=42,
+        )
+
+        # Load and verify calibration
+        import pickle
+        with open(cal_path, "rb") as f:
+            cal = pickle.load(f)
+        assert cal["N"] == n_modes
+        assert cal["n_heaters"] == n_modes * (n_modes - 1)
+        assert "static_phases" in cal
+        assert "xt_matrix" in cal
+        assert "nl_factor" in cal
+        assert "sigma" in cal
+
+        # Load and verify dataset
+        with open(data_path, "rb") as f:
+            data = pickle.load(f)
+        assert "u_the" in data
+        assert "u_exp" in data
+        assert "currents" in data
+        assert data["u_the"].shape[0] == data["u_exp"].shape[0] == data["currents"].shape[0]
+        assert data["currents"].shape[1] == n_modes * (n_modes - 1)
+
+    @pytest.mark.parametrize("n_modes", [6, 12])
+    @pytest.mark.parametrize("arch", ["bell", "clements"])
+    def test_generate_synthetic_dataset_fidelity(self, n_modes: int, arch: str, dtype: torch.dtype, device: torch.device):
+        """Test generated dataset has reasonable baseline fidelity."""
+        cal_path, data_path = generate_synthetic_dataset(
+            n_modes=n_modes,
+            arch=arch,
+            dtype=dtype,
+            seed=42,
+        )
+
+        # Load dataset
+        import pickle
+        with open(data_path, "rb") as f:
+            data = pickle.load(f)
+
+        u_the = data["u_the"].to(device)
+        u_exp = data["u_exp"].to(device)
+
+        # Compute baseline fidelity
+        u_the_mag = torch.abs(u_the)
+        u_exp_mag = torch.sqrt(u_exp)
+        fid = amplitude_fidelity(u_the_mag, u_exp_mag).mean().item()
+
+        # Should have some correlation but not perfect due to noise/cross-talk
+        assert 0.3 < fid < 0.95, f"Baseline fidelity {fid:.4f} outside expected range for N={n_modes}"
+
+    @pytest.mark.parametrize("n_modes", [6, 12])
+    @pytest.mark.parametrize("arch", ["bell", "clements"])
+    def test_generate_synthetic_dataset_reproducible(self, n_modes: int, arch: str, dtype: torch.dtype, tmp_path: pathlib.Path):
+        """Test dataset generation is reproducible with same seed."""
+        cal_path1, data_path1 = generate_synthetic_dataset(
+            n_modes=n_modes,
+            arch=arch,
+            dtype=dtype,
+            seed=123,
+        )
+        cal_path2, data_path2 = generate_synthetic_dataset(
+            n_modes=n_modes,
+            arch=arch,
+            dtype=dtype,
+            seed=123,
+        )
+
+        import pickle
+        with open(cal_path1, "rb") as f1, open(cal_path2, "rb") as f2:
+            cal1 = pickle.load(f1)
+            cal2 = pickle.load(f2)
+        with open(data_path1, "rb") as f1, open(data_path2, "rb") as f2:
+            data1 = pickle.load(f1)
+            data2 = pickle.load(f2)
+
+        assert torch.allclose(torch.tensor(cal1["static_phases"]), torch.tensor(cal2["static_phases"]))
+        assert torch.allclose(torch.tensor(cal1["xt_matrix"]), torch.tensor(cal2["xt_matrix"]))
+        assert torch.allclose(torch.tensor(data1["u_the"]), torch.tensor(data2["u_the"]))
+        assert torch.allclose(torch.tensor(data1["u_exp"]), torch.tensor(data2["u_exp"]))
+        assert torch.allclose(torch.tensor(data1["currents"]), torch.tensor(data2["currents"]))
+
+    def test_generate_synthetic_dataset_custom_params(self, dtype: torch.dtype, tmp_path: pathlib.Path):
+        """Test dataset generation with custom parameters."""
+        cal_path, data_path = generate_synthetic_dataset(
+            n_modes=8,
+            arch="bell",
+            num_samples=500,
+            xtalk_ampl=0.08,
+            decay_factor=0.3,
+            noise=0.1,
+            dtype=dtype,
+            seed=999,
+        )
+        assert cal_path.exists()
+        assert data_path.exists()
+
+        import pickle
+        with open(data_path, "rb") as f:
+            data = pickle.load(f)
+        assert data["u_the"].shape[0] == 500
+
+
+class TestSyntheticDatasetIntegration:
+    """Integration tests using synthetic data with models."""
+
+    @pytest.mark.parametrize("n_modes", [6, 12])
+    @pytest.mark.parametrize("arch", ["bell", "clements"])
+    def test_synthetic_data_loadable_by_model(self, n_modes: int, arch: str, dtype: torch.dtype, device: torch.device):
+        """Test synthetic data can be loaded and used by corresponding model."""
+        cal_path, data_path = generate_synthetic_dataset(
+            n_modes=n_modes,
+            arch=arch,
+            dtype=dtype,
+            seed=42,
+        )
+
+        mesh_cls = Bell if arch == "bell" else Clements
+        model = mesh_cls(
+            n_modes=n_modes,
+            calibration_file=str(cal_path),
+            non_linear=True,
+            unbalanced_beam_splitters=True,
+            dtype=dtype,
+            device=device,
+            verbose=False,
+        )
+
+        # Load dataset
+        import pickle
+        with open(data_path, "rb") as f:
+            data = pickle.load(f)
+
+        currents = data["currents"].to(device)
+        u_exp = data["u_exp"].to(device)
+
+        # Forward pass
+        U_pred = model(currents)
+
+        # Check fidelity
+        fid = amplitude_fidelity(torch.sqrt(u_exp), U_pred).mean().item()
+        assert fid > 0.9, f"Model fidelity on its own calibration data too low: {fid:.4f}"
+
+
+class TestDataGenerationEdgeCases:
+    """Tests for edge cases in data generation."""
+
+    def test_n_modes_2(self, dtype: torch.dtype, device: torch.device):
+        """Test minimum mode count (N=2)."""
+        cal_path, data_path = generate_synthetic_dataset(
+            n_modes=2,
+            arch="bell",
+            dtype=dtype,
+            seed=42,
+        )
+        assert cal_path.exists()
+        assert data_path.exists()
+
+        import pickle
+        with open(data_path, "rb") as f:
+            data = pickle.load(f)
+        # N=2: n_phases = 2*1 = 2
+        assert data["currents"].shape[1] == 2
+
+    def test_generate_synthetic_dataset_no_noise(self, dtype: torch.dtype, device: torch.device):
+        """Test dataset generation with zero noise."""
+        cal_path, data_path = generate_synthetic_dataset(
+            n_modes=6,
+            arch="bell",
+            noise=0.0,
+            dtype=dtype,
+            seed=42,
+        )
+        import pickle
+        with open(data_path, "rb") as f:
+            data = pickle.load(f)
+        u_the = data["u_the"].to(device)
+        u_exp = data["u_exp"].to(device)
+        fid = amplitude_fidelity(torch.abs(u_the), torch.sqrt(u_exp)).mean().item()
+        # With no noise, should have very high fidelity (only cross-talk difference)
+        assert fid > 0.95
