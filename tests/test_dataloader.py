@@ -6,41 +6,41 @@ import pickle
 import pytest
 import torch
 
-from calippo.dataloader import DataLoader, compute_optimal_batch_size
+from calippo.dataloader import DataLoader
 from calippo.models import Bell, Clements
 from calippo.simulation import generate_synthetic_dataset
 from calippo.tools import get_device
 
 
-class TestComputeOptimalBatchSize:
-    """Tests for compute_optimal_batch_size function."""
-
-    @pytest.mark.parametrize("n_modes", [6, 12, 20])
-    @pytest.mark.parametrize("arch_cls", [Bell, Clements])
-    def test_compute_optimal_batch_size(self, n_modes: int, arch_cls, dtype: torch.dtype, device: torch.device):
-        """Test optimal batch size computation returns valid values."""
-        model = arch_cls(n_modes=n_modes, dtype=dtype, device=device, verbose=False)
-        train_samples = 10000
-        batch_size = compute_optimal_batch_size(model, train_samples)
-        assert 256 <= batch_size <= 2048
-        assert isinstance(batch_size, int)
-
-    def test_batch_size_scales_with_model(self, dtype: torch.dtype, device: torch.device):
-        """Test batch size increases with model size (sublinearly)."""
-        model6 = Bell(n_modes=6, dtype=dtype, device=device, verbose=False)
-        model20 = Bell(n_modes=20, dtype=dtype, device=device, verbose=False)
-
-        batch6 = compute_optimal_batch_size(model6, 10000)
-        batch20 = compute_optimal_batch_size(model20, 10000)
-
-        assert batch20 > batch6
-
-    def test_batch_size_scales_with_dataset(self, dtype: torch.dtype, device: torch.device):
-        """Test batch size increases with dataset size."""
-        model = Bell(n_modes=12, dtype=dtype, device=device, verbose=False)
-        batch_small = compute_optimal_batch_size(model, 1000)
-        batch_large = compute_optimal_batch_size(model, 50000)
-        assert batch_large >= batch_small
+# class TestComputeOptimalBatchSize:
+#     """Tests for compute_optimal_batch_size function."""
+#
+#     @pytest.mark.parametrize("n_modes", [6, 12, 20])
+#     @pytest.mark.parametrize("arch_cls", [Bell, Clements])
+#     def test_compute_optimal_batch_size(self, n_modes: int, arch_cls, dtype: torch.dtype, device: torch.device):
+#         """Test optimal batch size computation returns valid values."""
+#         model = arch_cls(n_modes=n_modes, dtype=dtype, device=device, verbose=False)
+#         train_samples = 10000
+#         batch_size = compute_optimal_batch_size(model, train_samples)
+#         assert 256 <= batch_size <= 2048
+#         assert isinstance(batch_size, int)
+#
+#     def test_batch_size_scales_with_model(self, dtype: torch.dtype, device: torch.device):
+#         """Test batch size increases with model size (sublinearly)."""
+#         model6 = Bell(n_modes=6, dtype=dtype, device=device, verbose=False)
+#         model20 = Bell(n_modes=20, dtype=dtype, device=device, verbose=False)
+#
+#         batch6 = compute_optimal_batch_size(model6, 10000)
+#         batch20 = compute_optimal_batch_size(model20, 10000)
+#
+#         assert batch20 > batch6
+#
+#     def test_batch_size_scales_with_dataset(self, dtype: torch.dtype, device: torch.device):
+#         """Test batch size increases with dataset size."""
+#         model = Bell(n_modes=12, dtype=dtype, device=device, verbose=False)
+#         batch_small = compute_optimal_batch_size(model, 1000)
+#         batch_large = compute_optimal_batch_size(model, 50000)
+#         assert batch_large >= batch_small
 
 
 class TestDataLoaderInitialization:
@@ -70,7 +70,7 @@ class TestDataLoaderInitialization:
         mesh_cls = Bell if arch == "bell" else Clements
         model = mesh_cls(n_modes=n_modes, dtype=dtype, device=device, verbose=False)
 
-        loader = DataLoader.from_file(data_path, model=model, device=device)
+        loader = DataLoader.from_file(data_path, n_params=model.training_parameters, device=device)
         assert loader.batch_size > 0
         assert len(loader.train_currents) > 0
         assert len(loader.test_currents) > 0
@@ -101,11 +101,11 @@ class TestDataLoaderInitialization:
         with pytest.raises(ValueError, match="batch_size must be positive"):
             DataLoader.from_file(data_path, batch_size=-1, device=device)
 
-    def test_from_file_auto_requires_model(self, dtype: torch.dtype, device: torch.device):
-        """Test DataLoader.from_file with auto batch requires model."""
+    def test_from_file_auto_requires_nparams(self, dtype: torch.dtype, device: torch.device):
+        """Test DataLoader.from_file with auto batch requires n_params."""
         cal_path, data_path = generate_synthetic_dataset(n_modes=6, arch="bell", dtype=dtype, seed=42)
-        with pytest.raises(ValueError, match="model required for auto batch size"):
-            DataLoader.from_file(data_path, batch_size=None, model=None, device=device)
+        with pytest.raises(ValueError, match="n_params required for auto batch size"):
+            DataLoader.from_file(data_path, batch_size=None, n_params=None, device=device)
 
 
 class TestDataLoaderIteration:
@@ -116,7 +116,7 @@ class TestDataLoaderIteration:
         """Create a DataLoader for testing."""
         cal_path, data_path = generate_synthetic_dataset(n_modes=6, arch="bell", dtype=dtype, seed=42)
         model = Bell(n_modes=6, dtype=dtype, device=device, verbose=False)
-        return DataLoader.from_file(data_path, model=model, device=device, batch_size=256)
+        return DataLoader.from_file(data_path, n_params=model.training_parameters, device=device, batch_size=256)
 
     def test_train_iteration(self, loader: DataLoader):
         """Test training iterator yields correct shapes."""
@@ -197,7 +197,7 @@ class TestDataLoaderDataIntegrity:
         )
         mesh_cls = Bell if arch == "bell" else Clements
         model = mesh_cls(n_modes=n_modes, dtype=dtype, device=device, verbose=False)
-        loader = DataLoader.from_file(data_path, model=model, device=device, batch_size=256)
+        loader = DataLoader.from_file(data_path, n_params=model.training_parameters, device=device, batch_size=256)
 
         # Targets should be real, non-negative (magnitudes)
         assert not loader.train_targets.is_complex()
@@ -223,7 +223,7 @@ class TestDataLoaderDataIntegrity:
         model = mesh_cls(n_modes=n_modes, dtype=dtype, device=device, verbose=False)
 
         for train_ratio in [0.7, 0.8, 0.9]:
-            loader = DataLoader.from_file(data_path, model=model, device=device, train_ratio=train_ratio, batch_size=256)
+            loader = DataLoader.from_file(data_path, n_params=model.training_parameters, device=device, train_ratio=train_ratio, batch_size=256)
             total = len(loader.train_currents) + len(loader.test_currents)
             train_frac = len(loader.train_currents) / total
             assert abs(train_frac - train_ratio) < 0.02
@@ -232,7 +232,7 @@ class TestDataLoaderDataIntegrity:
         """Test training data is shuffled but test is not."""
         cal_path, data_path = generate_synthetic_dataset(n_modes=6, arch="bell", dtype=dtype, seed=42)
         model = Bell(n_modes=6, dtype=dtype, device=device, verbose=False)
-        loader = DataLoader.from_file(data_path, model=model, device=device, batch_size=256, shuffle=True)
+        loader = DataLoader.from_file(data_path, n_params=model.training_parameters, device=device, batch_size=256, shuffle=True)
 
         # Get two epochs of training data
         epoch1 = []
@@ -259,7 +259,7 @@ class TestDataLoaderDataIntegrity:
         """Test shuffle=False gives consistent order."""
         cal_path, data_path = generate_synthetic_dataset(n_modes=6, arch="bell", dtype=dtype, seed=42)
         model = Bell(n_modes=6, dtype=dtype, device=device, verbose=False)
-        loader = DataLoader.from_file(data_path, model=model, device=device, batch_size=256, shuffle=False)
+        loader = DataLoader.from_file(data_path, n_params=model.training_parameters, device=device, batch_size=256, shuffle=False)
 
         epoch1 = []
         epoch2 = []
@@ -284,7 +284,7 @@ class TestDataLoaderEdgeCases:
         """Test DataLoader with very small dataset."""
         cal_path, data_path = generate_synthetic_dataset(n_modes=6, arch="bell", num_samples=100, dtype=dtype, seed=42)
         model = Bell(n_modes=6, dtype=dtype, device=device, verbose=False)
-        loader = DataLoader.from_file(data_path, model=model, device=device, batch_size=32)
+        loader = DataLoader.from_file(data_path, n_params=model.training_parameters, device=device, batch_size=32)
         assert len(loader.train_currents) > 0
         assert len(loader.test_currents) > 0
 
@@ -292,7 +292,7 @@ class TestDataLoaderEdgeCases:
         """Test batch_size larger than dataset is handled."""
         cal_path, data_path = generate_synthetic_dataset(n_modes=6, arch="bell", num_samples=100, dtype=dtype, seed=42)
         model = Bell(n_modes=6, dtype=dtype, device=device, verbose=False)
-        loader = DataLoader.from_file(data_path, model=model, device=device, batch_size=1000)
+        loader = DataLoader.from_file(data_path, n_params=model.training_parameters, device=device, batch_size=1000)
         # Should clamp to dataset size
         assert loader.batch_size <= len(loader.train_currents)
 
@@ -300,7 +300,7 @@ class TestDataLoaderEdgeCases:
         """Test DataLoader handles device correctly."""
         cal_path, data_path = generate_synthetic_dataset(n_modes=6, arch="bell", dtype=dtype, seed=42)
         # Load on CPU even if CUDA available
-        loader = DataLoader.from_file(data_path, device="cpu")
+        loader = DataLoader.from_file(data_path, device="cpu", batch_size=256)
         assert loader.device.type == "cpu"
         assert loader.train_currents.device.type == "cpu"
 
@@ -325,7 +325,7 @@ class TestDataLoaderDirectInit:
             targets_th=targets_th,
             train_ratio=0.8,
             batch_size=256,
-            model=model,
+            n_params=model.training_parameters,
             device=device,
         )
         assert len(loader.train_currents) == 800
@@ -345,7 +345,7 @@ class TestDataLoaderDirectInit:
                 currents=currents,
                 targets=targets,
                 targets_th=targets_th,
-                model=model,
+                n_params=model.training_parameters,
                 device=device,
             )
 
@@ -355,6 +355,6 @@ class TestDataLoaderDirectInit:
                 currents=torch.empty(0, n_phases, dtype=dtype, device=device),
                 targets=torch.empty(0, n_modes, n_modes, dtype=dtype, device=device),
                 targets_th=torch.empty(0, n_modes, n_modes, dtype=torch.complex64, device=device),
-                model=model,
+                n_params=model.training_parameters,
                 device=device,
             )

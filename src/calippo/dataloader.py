@@ -9,7 +9,7 @@ This module provides a unified DataLoader class that handles:
 
 Usage:
     # Simple usage - auto batch size
-    loader = DataLoader.from_file("dataset.pkl", model=processor)
+    loader = DataLoader.from_file("dataset.pkl", n_params=processor.training_parameters)
     for currents, targets in loader.train:
         ...
 
@@ -40,54 +40,6 @@ from calippo.tools import (
 from calippo.train_logger import Log
 
 
-def compute_optimal_batch_size(
-    model: Mesh,
-    train_samples: int,
-    min_batch: int = 256,
-    max_batch: int = 2048,
-    target_updates_per_epoch: int = 30,
-    reference_batch: int = 1000,
-) -> int:
-    """Compute optimal mini-batch size that scales with model complexity and dataset size.
-
-    The batch size scales with:
-    1. Model size: uses sqrt of parameter count ratio (sublinear scaling)
-    2. Dataset size: target ~target_updates_per_epoch updates per epoch
-
-    Uses the maximum of both scalings (both constraints must be satisfied).
-
-    Parameters
-    ----------
-    model : Mesh
-        Photonic processor model with training_parameters property.
-    train_samples : int
-        Number of training samples.
-    min_batch : int, default=256
-        Minimum batch size.
-    max_batch : int, default=2048
-        Maximum batch size.
-    target_updates_per_epoch : int, default=30
-        Target number of parameter updates per epoch.
-    reference_batch : int, default=1000
-        Reference batch size at reference model (N=6, ~178 params).
-
-    Returns
-    -------
-    int
-        Computed optimal batch size.
-    """
-    n_params = model.training_parameters
-    reference_params = 178  # N=6 Bell: static(25) + xtalk(112) + nl(25) + sigma(15) = 177 ≈ 178
-    param_scale = (n_params / reference_params) ** 0.5  # sqrt scaling
-    batch_by_params = int(reference_batch * param_scale)
-
-    batch_by_dataset = max(train_samples // target_updates_per_epoch, min_batch)
-
-    batch = max(batch_by_params, batch_by_dataset)
-
-    return min(max(batch, min_batch), max_batch)
-
-
 class DataLoader:
     """Unified data loader for UPP calibration.
 
@@ -101,7 +53,7 @@ class DataLoader:
         targets_th: torch.Tensor,
         train_ratio: float = 0.8,
         batch_size: int | None = None,
-        model: Optional[Mesh] = None,
+        n_params: int | None = None,
         shuffle: bool = True,
         device: torch.device | str | None = None,
         preprocess: bool = True,
@@ -120,9 +72,9 @@ class DataLoader:
         train_ratio : float, default=0.8
             Fraction of data to use for training.
         batch_size : int | None, default=None
-            Mini-batch size: None = auto-compute (requires model), 0 = full batch, >0 = use value.
-        model : Mesh, optional
-            Photonic processor model for auto batch size computation.
+            Mini-batch size: None = auto-compute (requires n_params), 0 = full batch, >0 = use value.
+        n_params : int, optional
+            Number of training parameters.
         shuffle : bool, default=True
             Whether to shuffle data each epoch.
         device : torch.device | str, optional
@@ -144,21 +96,21 @@ class DataLoader:
         self.targets_th = targets_th.to(self.device)
         self.train_ratio = train_ratio
         self.shuffle = shuffle
-        self.model = model
+        self.n_params = n_params
         self.preprocess = preprocess
 
         # Split into train/test
         self._split_data()
 
         # Resolve batch size
-        self.batch_size = self._resolve_batch_size(batch_size, model)
+        self.batch_size = self._resolve_batch_size(batch_size, n_params)
 
         # Create iterators
         self._train_iter = self._MinibatchIterator(
-            self.train_currents, self.train_targets, self.batch_size, self.shuffle, self.device
+            self.train_currents, self.train_targets, self.batch_size, self.shuffle, self.device, infinite=True
         )
         self._test_iter = self._MinibatchIterator(
-            self.test_currents, self.test_targets, self.batch_size, False, self.device
+            self.test_currents, self.test_targets, self.batch_size, False, self.device, infinite=False
         )
 
     def _split_data(self):
@@ -185,13 +137,26 @@ class DataLoader:
         self.test_currents = self.currents[n_train:]
         self.test_targets = processed_targets[n_train:]
 
-    def _resolve_batch_size(self, batch_size: int | None, model: Optional[Mesh]) -> int:
+    def _resolve_batch_size(
+        self,
+        batch_size: int | None,
+        n_params: int | None,
+        min_batch: int = 256,
+        max_batch: int = 2048,
+        target_updates_per_epoch: int = 30,
+        reference_params: int = 200,
+        reference_batch: int = 1000,
+    ) -> int:
         """Resolve batch size from config value."""
         train_samples = len(self.train_currents)
         if batch_size is None:
-            if model is None:
-                raise ValueError("model required for auto batch size (batch_size=None)")
-            return compute_optimal_batch_size(model=model, train_samples=train_samples)
+            if n_params is None:
+                raise ValueError("n_params required for auto batch size (batch_size=None)")
+            param_scale = (n_params / reference_params) ** 0.5  # sqrt scaling
+            batch_by_params = int(reference_batch * param_scale)
+            batch_by_dataset = max(train_samples // target_updates_per_epoch, min_batch)
+            batch = max(batch_by_params, batch_by_dataset)
+            return min(max(batch, min_batch), max_batch)
         elif batch_size == 0:
             return train_samples
         else:
@@ -205,7 +170,7 @@ class DataLoader:
         data_filepath: str | pathlib.Path,
         train_ratio: float = 0.8,
         batch_size: int | None = None,
-        model: Optional[Mesh] = None,
+        n_params: int | None = None,
         shuffle: bool = True,
         device: torch.device | str | None = None,
         preprocess: bool = True,
@@ -219,9 +184,9 @@ class DataLoader:
         train_ratio : float, default=0.8
             Fraction of data to use for training.
         batch_size : int | None, default=None
-            Mini-batch size: None = auto-compute (requires model), 0 = full batch, >0 = use value.
-        model : Mesh, optional
-            Photonic processor model for auto batch size computation.
+            Mini-batch size: None = auto-compute (requires n_params), 0 = full batch, >0 = use value.
+        n_params : int, optional
+            Number of training parameters.
         shuffle : bool, default=True
             Whether to shuffle training data each epoch.
         device : torch.device | str, optional
@@ -254,7 +219,7 @@ class DataLoader:
             targets_th=u_the,
             train_ratio=train_ratio,
             batch_size=batch_size,
-            model=model,
+            n_params=n_params,
             shuffle=shuffle,
             device=device,
             preprocess=preprocess,
@@ -297,7 +262,7 @@ class DataLoader:
         )
 
     class _MinibatchIterator:
-        """Internal infinite minibatch iterator."""
+        """Internal minibatch iterator (infinite for training, single-pass for test)."""
 
         def __init__(
             self,
@@ -306,6 +271,7 @@ class DataLoader:
             batch_size: int,
             shuffle: bool,
             device: torch.device,
+            infinite: bool = True,
         ):
             if batch_size <= 0:
                 raise ValueError("batch_size must be positive")
@@ -314,6 +280,7 @@ class DataLoader:
             self.batch_size = batch_size
             self.shuffle = shuffle
             self.device = device
+            self.infinite = infinite
             self.n_samples = len(currents)
             self.position = 0
             self._start_epoch()
@@ -330,7 +297,10 @@ class DataLoader:
 
         def __next__(self):
             if self.position >= self.n_samples:
-                self._start_epoch()
+                if self.infinite:
+                    self._start_epoch()
+                else:
+                    raise StopIteration
 
             end = min(self.position + self.batch_size, self.n_samples)
             idx = self.indices[self.position : end]
@@ -339,8 +309,6 @@ class DataLoader:
 
         def __len__(self):
             return (self.n_samples + self.batch_size - 1) // self.batch_size
-
-
 
 
 if __name__ == "__main__":
@@ -364,7 +332,7 @@ if __name__ == "__main__":
 
     # Test DataLoader.from_file with auto batch size
     processor = Bell(n_modes=6, non_linear=True, unbalanced_beam_splitters=True, dtype=torch.float32, device=device)
-    loader = DataLoader.from_file(data_path, train_ratio=0.8, model=processor, device=device)
+    loader = DataLoader.from_file(data_path, train_ratio=0.8, n_params=processor.training_parameters, device=device)
     print(f"Loader: {loader}")
     print(f"Train samples: {len(loader.train_currents)}")
     print(f"Test samples: {len(loader.test_currents)}")
