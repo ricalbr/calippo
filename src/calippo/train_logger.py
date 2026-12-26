@@ -547,7 +547,9 @@ class Log:
         print(f"  {bl + h * (width + 2) + br}\n")
 
     @staticmethod
-    def data_loaded(total: int, n_train: int, n_test: int, baseline: float | None, batch_size: int | None = None) -> None:
+    def data_loaded(
+        total: int, n_train: int, n_test: int, baseline: float | None, batch_size: int | None = None
+    ) -> None:
         """Dataset loaded info in tabular format (no graphic elements).
 
         Parameters

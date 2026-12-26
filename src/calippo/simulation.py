@@ -276,10 +276,9 @@ def generate_synthetic_dataset(
     return cal_path, dataset_path
 
 
-
 if __name__ == "__main__":
-    mode_list = [6,8,12,16,20, 24, 32]
-    mode_list = [6,8,12,16]
+    mode_list = [6, 8, 12, 16, 20, 24, 32]
+    mode_list = [6, 8, 12, 16]
     num_samples = None
     samples_per_param = 1.5
     xtalk_ampl = 0.07

@@ -211,7 +211,7 @@ class Clements(Mesh):
         d_y = (2 * aggressor_mode - path).abs().to(dtype) / 2
         d_col = (victim_layer - aggressor_layer).to(dtype) / 2
 
-        return interacts * sign * (xtalk_ampl * decay ** d_y * col_decay ** d_col)
+        return interacts * sign * (xtalk_ampl * decay**d_y * col_decay**d_col)
 
     @property
     def n_mixing_layers(self) -> int:
@@ -380,7 +380,9 @@ if __name__ == "__main__":
         # Check diagonal is positive where mask allows
         diag_mask = mask.diagonal()
         assert torch.all(xt.diagonal()[diag_mask] > 0), f"Diagonal not positive for N={n_modes}"
-        print(f"  N={n_modes}: shape={xt.shape}, xt_nnz={(xt!=0).sum().item()}, mask_nnz={mask.sum().item()}, diag_mean={xt.diagonal()[diag_mask].mean():.6f}")
+        print(
+            f"  N={n_modes}: shape={xt.shape}, xt_nnz={(xt!=0).sum().item()}, mask_nnz={mask.sum().item()}, diag_mean={xt.diagonal()[diag_mask].mean():.6f}"
+        )
     print("Clements.compute_crosstalk_matrix tests PASSED".center(60, '='))
     print()
 

@@ -593,7 +593,7 @@ class Mesh(ClementsDecompositionMixin, torch.nn.Module, ABC):
 
         # Closed-form inversion of the non-linear relation assuming nl_factor > 0
         nl_factor = self.nl_factor[self.static_phases_mask].to(dtype)  # type: ignore[operator]
-        if self.non_linear and (nl_factor > 1e-10).all(): # avoid division by small nl_factors
+        if self.non_linear and (nl_factor > 1e-10).all():  # avoid division by small nl_factors
             I2 = (-1 + torch.sqrt(1 + 4 * nl_factor * I2_eff)) / (2 * nl_factor)
         else:
             I2 = I2_eff

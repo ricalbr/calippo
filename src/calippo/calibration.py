@@ -47,6 +47,7 @@ from calippo.dataloader import DataLoader
 @dataclass
 class TrainingHyperparams:
     """Core training hyperparameters."""
+
     train_ratio: float = 0.8
     current_2pi: float = 10.0
     target_fidelity: float = 0.99999
@@ -63,6 +64,7 @@ class TrainingHyperparams:
 @dataclass
 class CheckpointConfig:
     """Checkpointing configuration."""
+
     checkpoint_interval: int = 300
     checkpoint_dir: str = "checkpoints/"
     min_checkpoint_epoch: int = 200
@@ -73,6 +75,7 @@ class CheckpointConfig:
 @dataclass
 class EscapeConfig:
     """Stagnation and escape configuration."""
+
     escape_patience: int = 100
     max_escape_attempts: int = 20
     min_loss_rel_delta: float = 0.01
@@ -90,6 +93,7 @@ class EscapeConfig:
 @dataclass
 class CurriculumConfig:
     """Curriculum learning configuration."""
+
     curriculum_nl_fidelity: float = 0.99
     curriculum_sigma_fidelity: float = 0.98
 
@@ -97,6 +101,7 @@ class CurriculumConfig:
 @dataclass
 class OverfitConfig:
     """Overfitting detection configuration."""
+
     overfit_patience: int = 5
     overfit_tol: float = 1e-6
 
@@ -104,6 +109,7 @@ class OverfitConfig:
 @dataclass
 class LRFinderConfig:
     """LR finder configuration."""
+
     lr_finder_skip_params: int = 5000
     lr_finder_small_batch_params: int = 2500
     lr_finder_large_batch: int = 256
@@ -116,6 +122,7 @@ class LRFinderConfig:
 @dataclass
 class ScalingConfig:
     """n_modes-adaptive scaling references."""
+
     n_modes: int | None = None
     lr_ref_n_modes: int = 6
     lr_ref_params: int = 200
@@ -128,6 +135,7 @@ class ScalingConfig:
 @dataclass
 class ReproConfig:
     """Reproducibility configuration."""
+
     seed: int = 42
     batch_size: int | None = None
     accumulation_steps: int = 1
@@ -140,6 +148,7 @@ class TrainingConfig:
     This is the main config object passed to TrainingPipeline. It provides
     dot-access to all sub-config fields for backward compatibility.
     """
+
     hyperparams: TrainingHyperparams = field(default_factory=TrainingHyperparams)
     checkpoint: CheckpointConfig = field(default_factory=CheckpointConfig)
     escape: EscapeConfig = field(default_factory=EscapeConfig)
@@ -152,8 +161,16 @@ class TrainingConfig:
     # Backward-compat flat access
     def __getattr__(self, name: str):
         # Use object.__getattribute__ to avoid recursion on sub-config fields
-        for sub_name in ('hyperparams', 'checkpoint', 'escape', 'curriculum',
-                         'overfit', 'lr_finder', 'scaling', 'repro'):
+        for sub_name in (
+            "hyperparams",
+            "checkpoint",
+            "escape",
+            "curriculum",
+            "overfit",
+            "lr_finder",
+            "scaling",
+            "repro",
+        ):
             sub = object.__getattribute__(self, sub_name)
             if hasattr(sub, name):
                 return getattr(sub, name)
@@ -161,20 +178,34 @@ class TrainingConfig:
 
     def __setattr__(self, name: str, value):
         # Allow setting sub-configs directly
-        if name in ('hyperparams', 'checkpoint', 'escape', 'curriculum',
-                    'overfit', 'lr_finder', 'scaling', 'repro'):
+        if name in (
+            "hyperparams",
+            "checkpoint",
+            "escape",
+            "curriculum",
+            "overfit",
+            "lr_finder",
+            "scaling",
+            "repro",
+        ):
             super().__setattr__(name, value)
         else:
             # Try to set on sub-configs
-            for sub_name in ('hyperparams', 'checkpoint', 'escape', 'curriculum',
-                             'overfit', 'lr_finder', 'scaling', 'repro'):
+            for sub_name in (
+                "hyperparams",
+                "checkpoint",
+                "escape",
+                "curriculum",
+                "overfit",
+                "lr_finder",
+                "scaling",
+                "repro",
+            ):
                 sub = object.__getattribute__(self, sub_name)
                 if hasattr(sub, name):
                     setattr(sub, name, value)
                     return
             super().__setattr__(name, value)
-
-
 
 
 def apply_constraints(model: Mesh) -> None:
@@ -251,10 +282,17 @@ def lr_finder(
     initial_optim_state = optimizer.state_dict()
     # Deep clone the optimizer state (including momentum buffers)
     initial_optim_state = {
-        'state': {k: {sk: sv.clone() if isinstance(sv, torch.Tensor) else sv
-                      for sk, sv in v.items()} for k, v in initial_optim_state['state'].items()},
-        'param_groups': [{k: v.clone() if isinstance(v, torch.Tensor) else v
-                          for k, v in pg.items()} for pg in initial_optim_state['param_groups']]
+        "state": {
+            k: {
+                sk: sv.clone() if isinstance(sv, torch.Tensor) else sv
+                for sk, sv in v.items()
+            }
+            for k, v in initial_optim_state["state"].items()
+        },
+        "param_groups": [
+            {k: v.clone() if isinstance(v, torch.Tensor) else v for k, v in pg.items()}
+            for pg in initial_optim_state["param_groups"]
+        ],
     }
 
     # Ramp ALL param groups proportionally
@@ -272,7 +310,11 @@ def lr_finder(
         filled = int(bar_width * pct)
         bar = "█" * filled + "░" * (bar_width - filled)
         current_lr = optimizer.param_groups[0]["lr"]
-        print(f"\r{" "*12}LR finder: [{bar}] {pct*100:5.1f}%  lr={current_lr:.2e}", end="", flush=True)
+        print(
+            f"\r{' ' * 12}LR finder: [{bar}] {pct * 100:5.1f}%  lr={current_lr:.2e}",
+            end="",
+            flush=True,
+        )
 
         optimizer.zero_grad()
         loss = criterion(model(i_train), u_target_train)
@@ -397,7 +439,7 @@ def estimate_lr_batch_references(
     # Estimate gradient noise scale: B_opt ~ (grad_var / grad_mean^2) * |g|
     # Simplified: noise_scale = variance / mean^2
     avg_grad_var = np.mean(grad_vars)
-    noise_scale = avg_grad_var / max(avg_grad_norm ** 2, 1e-12)
+    noise_scale = avg_grad_var / max(avg_grad_norm**2, 1e-12)
     # Batch ref scales with noise_scale * n_params (empirical)
     batch_ref_size = int(1000 * noise_scale * (n_params / 1000))
 
@@ -415,7 +457,13 @@ def reinitialize_model_parameters(model, current_2pi: float) -> None:
     """
     with torch.no_grad():
         # Random uniform phases in [0, 2π) to explore diverse basins
-        random_phases = torch.rand(model.n_phases, device=model.device, dtype=model.static_phases.dtype) * 2 * torch.pi
+        random_phases = (
+            torch.rand(
+                model.n_phases, device=model.device, dtype=model.static_phases.dtype
+            )
+            * 2
+            * torch.pi
+        )
         model.static_phases.copy_(random_phases)
 
         # Reset cross-talk matrix to ideal (diagonal-only) scaled to produces a 2*pi phase shift with `current_2pi`
@@ -444,8 +492,12 @@ def reinitialize_model_parameters(model, current_2pi: float) -> None:
 
 
 class CrosstalkManager:
-    DIAG_TOLERANCE = 0.50  # max deviation of a diagonal entry from the reference diagonal
-    OFFDIAG_LIMIT = 0.30  # max off-diagonal entry, as a fraction of the reference diagonal
+    DIAG_TOLERANCE = (
+        0.50  # max deviation of a diagonal entry from the reference diagonal
+    )
+    OFFDIAG_LIMIT = (
+        0.30  # max off-diagonal entry, as a fraction of the reference diagonal
+    )
     OFFDIAG_RESET = 0.10  # value an offending off-diagonal is reset to
 
     @staticmethod
@@ -454,24 +506,44 @@ class CrosstalkManager:
             used = model.xtalk_mask.bool()
             diag_used = used.diagonal()
             diag = model.xtalk.diagonal().abs()
-            ref_diag = diag[diag_used].median().clamp_min(1e-8) if diag_used.any() else diag.new_tensor(1e-8)
-            bad_diag = diag_used & ((diag - ref_diag).abs() > CrosstalkManager.DIAG_TOLERANCE * ref_diag)
-            offdiag_used = used & ~torch.eye(used.shape[0], dtype=torch.bool, device=used.device)
-            bad_off = offdiag_used & (model.xtalk.abs() > CrosstalkManager.OFFDIAG_LIMIT * ref_diag)
+            ref_diag = (
+                diag[diag_used].median().clamp_min(1e-8)
+                if diag_used.any()
+                else diag.new_tensor(1e-8)
+            )
+            bad_diag = diag_used & (
+                (diag - ref_diag).abs() > CrosstalkManager.DIAG_TOLERANCE * ref_diag
+            )
+            offdiag_used = used & ~torch.eye(
+                used.shape[0], dtype=torch.bool, device=used.device
+            )
+            bad_off = offdiag_used & (
+                model.xtalk.abs() > CrosstalkManager.OFFDIAG_LIMIT * ref_diag
+            )
             return bad_diag, bad_off, ref_diag
 
     @staticmethod
     def reset_anomalies(model, bad_diag_mask, bad_offdiag_mask, ref_diag):
         with torch.no_grad():
             sign = model.xtalk_sign
-            model.xtalk[bad_offdiag_mask] = sign[bad_offdiag_mask] * CrosstalkManager.OFFDIAG_RESET * ref_diag
-            model.xtalk.diagonal()[bad_diag_mask] = sign.diagonal()[bad_diag_mask] * ref_diag
+            model.xtalk[bad_offdiag_mask] = (
+                sign[bad_offdiag_mask] * CrosstalkManager.OFFDIAG_RESET * ref_diag
+            )
+            model.xtalk.diagonal()[bad_diag_mask] = (
+                sign.diagonal()[bad_diag_mask] * ref_diag
+            )
 
             sp_mask = bad_diag_mask & model.static_phases_mask.bool()
             n = sp_mask.sum().item()
             if n > 0:
                 model.static_phases[sp_mask] = (
-                    torch.rand(n, device=model.static_phases.device, dtype=model.static_phases.dtype) * 2 * torch.pi
+                    torch.rand(
+                        n,
+                        device=model.static_phases.device,
+                        dtype=model.static_phases.dtype,
+                    )
+                    * 2
+                    * torch.pi
                 )
 
 
@@ -501,10 +573,30 @@ class Trainer:
 
         # Per-group config: LR mult, WD mult, eps mult, betas
         param_configs = {
-            "static_phases": {"lr_mult": 1.0,       "wd_mult": 1.0,   "eps_mult": 1.0,  "betas": (0.9, 0.999)},
-            "xtalk":         {"lr_mult": 0.1 * scale, "wd_mult": 0.1,   "eps_mult": 1.0,  "betas": (0.9, 0.999)},
-            "nl_factor":     {"lr_mult": 0.01 * scale, "wd_mult": 0.01,  "eps_mult": 1.0,  "betas": (0.95, 0.9999)},
-            "sigma":         {"lr_mult": 0.5,       "wd_mult": 1.0,   "eps_mult": 1.0,  "betas": (0.9, 0.999)},
+            "static_phases": {
+                "lr_mult": 1.0,
+                "wd_mult": 1.0,
+                "eps_mult": 1.0,
+                "betas": (0.9, 0.999),
+            },
+            "xtalk": {
+                "lr_mult": 0.1 * scale,
+                "wd_mult": 0.1,
+                "eps_mult": 1.0,
+                "betas": (0.9, 0.999),
+            },
+            "nl_factor": {
+                "lr_mult": 0.01 * scale,
+                "wd_mult": 0.01,
+                "eps_mult": 1.0,
+                "betas": (0.95, 0.9999),
+            },
+            "sigma": {
+                "lr_mult": 0.5,
+                "wd_mult": 1.0,
+                "eps_mult": 1.0,
+                "betas": (0.9, 0.999),
+            },
         }
 
         base_wd = 1e-4 * (6 / n_modes) ** 2
@@ -514,15 +606,25 @@ class Trainer:
         for name, param in self.model.named_parameters():
             if not param.requires_grad:
                 continue
-            cfg = param_configs.get(name, {"lr_mult": 1.0, "wd_mult": 1.0, "eps_mult": 1.0, "betas": (0.9, 0.999)})
-            param_groups.append({
-                'params': [param],
-                'lr': lr * cfg["lr_mult"],
-                'weight_decay': base_wd * cfg["wd_mult"],
-                'eps': base_eps * cfg["eps_mult"],
-                'betas': cfg["betas"],
-                'name': name,
-            })
+            cfg = param_configs.get(
+                name,
+                {
+                    "lr_mult": 1.0,
+                    "wd_mult": 1.0,
+                    "eps_mult": 1.0,
+                    "betas": (0.9, 0.999),
+                },
+            )
+            param_groups.append(
+                {
+                    "params": [param],
+                    "lr": lr * cfg["lr_mult"],
+                    "weight_decay": base_wd * cfg["wd_mult"],
+                    "eps": base_eps * cfg["eps_mult"],
+                    "betas": cfg["betas"],
+                    "name": name,
+                }
+            )
 
         if not param_groups:
             raise ValueError("No trainable parameters found")
@@ -544,7 +646,9 @@ class Trainer:
             self.scheduler = None
         else:
             self.scheduler = torch.optim.lr_scheduler.ReduceLROnPlateau(
-                self.optimizer, factor=self.config.lr_scheduler_factor, patience=self.config.lr_scheduler_patience
+                self.optimizer,
+                factor=self.config.lr_scheduler_factor,
+                patience=self.config.lr_scheduler_patience,
             )
 
     def train_one_epoch(self, dataloader) -> float:
@@ -552,7 +656,7 @@ class Trainer:
             raise ValueError("Set the optimizer before proceeding with training")
 
         self.model.train()
-        accum_steps = getattr(self.config, 'accumulation_steps', 1)
+        accum_steps = getattr(self.config, "accumulation_steps", 1)
         total_loss = 0.0
 
         self.optimizer.zero_grad()
@@ -642,16 +746,22 @@ class TrainingPipeline:
         start_time = time.perf_counter()
 
         for epoch in range(self.config.max_epochs):
-
             loss = self.trainer.train_one_epoch(train_loader)
 
             # Stagnation tracking
-            best_loss, epochs_no_improve = self._update_stagnation_tracking(loss, best_loss, epochs_no_improve)
+            best_loss, epochs_no_improve = self._update_stagnation_tracking(
+                loss, best_loss, epochs_no_improve
+            )
 
             xtci = self._get_xt_check_interval(epoch)
             if self.config.xt_check_interval and epoch % xtci == 0 and periodic_fix:
                 n_ill = self._repair_crosstalk()
-                if n_ill > self.trainer.model.n_modes // self.config.xt_log_threshold_modes_divisor and xtci >= self.config.xt_check_interval:
+                if (
+                    n_ill
+                    > self.trainer.model.n_modes
+                    // self.config.xt_log_threshold_modes_divisor
+                    and xtci >= self.config.xt_check_interval
+                ):
                     Log.xt_fix("periodic", n_ill)
                     epochs_no_improve = 0
 
@@ -686,7 +796,9 @@ class TrainingPipeline:
 
                 # Curriculum learning
                 nl_frozen = self._maybe_unfreeze_nonlinear(fid_test, nl_frozen)
-                sigma_frozen, periodic_fix = self._maybe_unfreeze_sigma(fid_test, sigma_frozen, periodic_fix)
+                sigma_frozen, periodic_fix = self._maybe_unfreeze_sigma(
+                    fid_test, sigma_frozen, periodic_fix
+                )
 
                 # Checkpointing
                 self._maybe_checkpoint(epoch, fid_test)
@@ -697,10 +809,19 @@ class TrainingPipeline:
 
             # Escape Logic
             if epochs_no_improve >= self.config.escape_patience:
-                escape_attempts, epochs_no_improve, consecutive_min_lr_escapes, \
-                evals_without_improvement_at_min_lr, best_fid_at_min_lr, should_break = self._handle_escape(
-                    escape_attempts, epochs_no_improve, consecutive_min_lr_escapes,
-                    evals_without_improvement_at_min_lr, best_fid_at_min_lr
+                (
+                    escape_attempts,
+                    epochs_no_improve,
+                    consecutive_min_lr_escapes,
+                    evals_without_improvement_at_min_lr,
+                    best_fid_at_min_lr,
+                    should_break,
+                ) = self._handle_escape(
+                    escape_attempts,
+                    epochs_no_improve,
+                    consecutive_min_lr_escapes,
+                    evals_without_improvement_at_min_lr,
+                    best_fid_at_min_lr,
                 )
                 if should_break:
                     break
@@ -727,14 +848,18 @@ class TrainingPipeline:
             elif n_modes > 16:
                 self.config.accumulation_steps = 2
         if self.config.accumulation_steps > 1:
-            Log.info(f"Gradient accumulation: {self.config.accumulation_steps} steps (effective batch {batch_size * self.config.accumulation_steps})")
+            Log.info(
+                f"Gradient accumulation: {self.config.accumulation_steps} steps (effective batch {batch_size * self.config.accumulation_steps})"
+            )
 
         # Inline LR computation: base_lr ~ 1/sqrt(n_params), scaled by batch_size
         # Formula: lr = lr_ref_base * sqrt(lr_ref_params / n_params) * (batch_size / lr_ref_batch)
         n_params = self.trainer.model.training_parameters
-        init_lr = (self.config.lr_ref_base
-                   * math.sqrt(self.config.lr_ref_params / n_params)
-                   * (batch_size / self.config.lr_ref_batch))
+        init_lr = (
+            self.config.lr_ref_base
+            * math.sqrt(self.config.lr_ref_params / n_params)
+            * (batch_size / self.config.lr_ref_batch)
+        )
 
         self.trainer.init_optimizer(init_lr)
 
@@ -750,8 +875,14 @@ class TrainingPipeline:
         with open(resume_from, "rb") as f:
             ckpt = pickle.load(f)
         ckpt_opt_state = ckpt.get("optimizer_state", {})
-        if ckpt_opt_state and 'param_groups' in ckpt_opt_state and ckpt_opt_state['param_groups']:
-            self._opt_lr = ckpt_opt_state['param_groups'][0].get('lr', self.config.initial_lr)
+        if (
+            ckpt_opt_state
+            and "param_groups" in ckpt_opt_state
+            and ckpt_opt_state["param_groups"]
+        ):
+            self._opt_lr = ckpt_opt_state["param_groups"][0].get(
+                "lr", self.config.initial_lr
+            )
         else:
             self._opt_lr = self.config.initial_lr
 
@@ -761,7 +892,9 @@ class TrainingPipeline:
     def _run_lr_finder(self, i_train, u_train, init_lr: float, n_params: int) -> float:
         """Run LR range test (Smith method) or skip for large models."""
         if n_params > self.config.lr_finder_skip_params:
-            Log.info(f"Skipping LR finder (large model: {n_params} params), using calculated LR")
+            Log.info(
+                f"Skipping LR finder (large model: {n_params} params), using calculated LR"
+            )
             return init_lr
 
         if n_params > self.config.lr_finder_small_batch_params:
@@ -786,11 +919,15 @@ class TrainingPipeline:
             steps=lr_finder_steps,
         )
 
-    def _update_stagnation_tracking(self, loss: float, best_loss: float | None, epochs_no_improve: int) -> tuple:
+    def _update_stagnation_tracking(
+        self, loss: float, best_loss: float | None, epochs_no_improve: int
+    ) -> tuple:
         """Update stagnation tracking with adaptive threshold."""
         if best_loss is None:
             return loss, 0
-        adaptive_delta = self.config.min_loss_rel_delta * max(1.0, best_loss / self.config.loss_ref_scale)
+        adaptive_delta = self.config.min_loss_rel_delta * max(
+            1.0, best_loss / self.config.loss_ref_scale
+        )
         if loss < best_loss * (1.0 - adaptive_delta):
             return loss, 0
         return best_loss, epochs_no_improve + 1
@@ -801,10 +938,17 @@ class TrainingPipeline:
             return self.config.xt_check_interval // self.config.xt_early_check_divisor
         return self.config.xt_check_interval
 
-    def _log_epoch(self, epoch: int, fid_train: float, fid_test: float, loss: float, elapsed_time: float):
+    def _log_epoch(
+        self,
+        epoch: int,
+        fid_train: float,
+        fid_test: float,
+        loss: float,
+        elapsed_time: float,
+    ):
         """Log epoch metrics and update history."""
         assert self.trainer.optimizer is not None
-        current_lr = self.trainer.optimizer.param_groups[0]['lr']
+        current_lr = self.trainer.optimizer.param_groups[0]["lr"]
         Log.epoch(
             TrainMetrics(
                 epoch=epoch,
@@ -826,47 +970,67 @@ class TrainingPipeline:
         """Enforce minimum learning rate on all param groups."""
         if self.trainer.optimizer is None:
             return
-        min_lr = getattr(self.config, 'min_lr', 1e-6)
+        min_lr = getattr(self.config, "min_lr", 1e-6)
         for pg in self.trainer.optimizer.param_groups:
-            if pg['lr'] < min_lr:
-                pg['lr'] = min_lr
+            if pg["lr"] < min_lr:
+                pg["lr"] = min_lr
 
     def _maybe_unfreeze_nonlinear(self, fid_test: float, nl_frozen: bool) -> bool:
         """Unfreeze non-linear factor if fidelity threshold reached."""
-        if not self.trainer.model.non_linear or fid_test <= self.config.curriculum_nl_fidelity or not nl_frozen:
+        if (
+            not self.trainer.model.non_linear
+            or fid_test <= self.config.curriculum_nl_fidelity
+            or not nl_frozen
+        ):
             return nl_frozen
-        Log.curriculum("non-linear factors (unfreeze)", self.config.curriculum_nl_fidelity)
+        Log.curriculum(
+            "non-linear factors (unfreeze)", self.config.curriculum_nl_fidelity
+        )
         self.trainer.model.nl_factor.requires_grad = True
         assert self.trainer.optimizer is not None
-        self.trainer.init_optimizer(self.trainer.optimizer.param_groups[0]['lr'])
+        self.trainer.init_optimizer(self.trainer.optimizer.param_groups[0]["lr"])
         return False
 
-    def _maybe_unfreeze_sigma(self, fid_test: float, sigma_frozen: bool, periodic_fix: bool) -> tuple:
+    def _maybe_unfreeze_sigma(
+        self, fid_test: float, sigma_frozen: bool, periodic_fix: bool
+    ) -> tuple:
         """Unfreeze beam splitters if fidelity threshold reached."""
-        if not self.trainer.model.unbalanced_beam_splitters or fid_test <= self.config.curriculum_sigma_fidelity or not sigma_frozen:
+        if (
+            not self.trainer.model.unbalanced_beam_splitters
+            or fid_test <= self.config.curriculum_sigma_fidelity
+            or not sigma_frozen
+        ):
             return sigma_frozen, periodic_fix
-        Log.curriculum("splitting ratios (unfreeze)", self.config.curriculum_sigma_fidelity)
+        Log.curriculum(
+            "splitting ratios (unfreeze)", self.config.curriculum_sigma_fidelity
+        )
         self.trainer.model.sigma.requires_grad = True
         assert self.trainer.optimizer is not None
-        self.trainer.init_optimizer(self.trainer.optimizer.param_groups[0]['lr'])
+        self.trainer.init_optimizer(self.trainer.optimizer.param_groups[0]["lr"])
         return False, False  # sigma_frozen=False, periodic_fix=False
 
     def _maybe_checkpoint(self, epoch: int, fid_test: float):
         """Save checkpoint if conditions met."""
         if epoch % self.config.checkpoint_interval == 0:
-            if epoch >= self.config.min_checkpoint_epoch and fid_test >= self.config.min_checkpoint_fidelity:
+            if (
+                epoch >= self.config.min_checkpoint_epoch
+                and fid_test >= self.config.min_checkpoint_fidelity
+            ):
                 self._save_checkpoint(epoch, fid_test=fid_test)
 
     def _check_overfitting(self, fid_test: float, fid_train: float) -> bool:
         """Check for overfitting: val fid drops while train fid rises."""
-        if not hasattr(self, '_prev_fid_test') or not hasattr(self, '_prev_fid_train'):
+        if not hasattr(self, "_prev_fid_test") or not hasattr(self, "_prev_fid_train"):
             self._prev_fid_test = fid_test
             self._prev_fid_train = fid_train
             return False
 
         tol = self.config.overfit_tol
-        if fid_test < self._prev_fid_test - tol and fid_train > self._prev_fid_train + tol:
-            self._overfit_counter = getattr(self, '_overfit_counter', 0) + 1
+        if (
+            fid_test < self._prev_fid_test - tol
+            and fid_train > self._prev_fid_train + tol
+        ):
+            self._overfit_counter = getattr(self, "_overfit_counter", 0) + 1
             if self._overfit_counter >= self.config.overfit_patience:
                 Log.warn(
                     f"Overfitting detected: val fidelity dropped {self._overfit_counter} checks while train fidelity rose. Restoring best weights."
@@ -893,32 +1057,48 @@ class TrainingPipeline:
         """Handle escape logic: cross-talk repair or LR reduction. Returns tuple with should_break flag."""
         if escape_attempts >= self.config.max_escape_attempts:
             Log.max_escapes()
-            return escape_attempts, epochs_no_improve, consecutive_min_lr_escapes, evals_without_improvement_at_min_lr, best_fid_at_min_lr, True
+            return (
+                escape_attempts,
+                epochs_no_improve,
+                consecutive_min_lr_escapes,
+                evals_without_improvement_at_min_lr,
+                best_fid_at_min_lr,
+                True,
+            )
 
         # Check cross-talk matrix and repair anomalies
         n_ill = self._repair_crosstalk(restart_lr=self._opt_lr)
         if n_ill:
             escape_attempts += 1
             epochs_no_improve = 0
-            Log.xt_fix(f"escape {escape_attempts}/{self.config.max_escape_attempts}", n_ill)
-            return escape_attempts, epochs_no_improve, consecutive_min_lr_escapes, evals_without_improvement_at_min_lr, best_fid_at_min_lr, False
+            Log.xt_fix(
+                f"escape {escape_attempts}/{self.config.max_escape_attempts}", n_ill
+            )
+            return (
+                escape_attempts,
+                epochs_no_improve,
+                consecutive_min_lr_escapes,
+                evals_without_improvement_at_min_lr,
+                best_fid_at_min_lr,
+                False,
+            )
         else:
             Log.no_anomalies()
             # No cross-talk anomalies - reduce LR
             escape_attempts += 1
             assert self.trainer.optimizer is not None
             for pg in self.trainer.optimizer.param_groups:
-                pg['lr'] *= self.config.escape_lr_reduction
+                pg["lr"] *= self.config.escape_lr_reduction
             epochs_no_improve = 0
             self._enforce_min_lr()
-            current_lr = self.trainer.optimizer.param_groups[0]['lr']
+            current_lr = self.trainer.optimizer.param_groups[0]["lr"]
             Log.info(f"LR reduced to {current_lr:.2e} (no anomalies, fine-tuning)")
 
             # Min-LR termination tracking
-            min_lr = getattr(self.config, 'min_lr', 1e-6)
+            min_lr = getattr(self.config, "min_lr", 1e-6)
             if current_lr <= min_lr * self.config.min_lr_threshold_mult:
                 consecutive_min_lr_escapes += 1
-                fid_test = getattr(self, '_last_fid_test', -1.0)
+                fid_test = getattr(self, "_last_fid_test", -1.0)
                 if fid_test > best_fid_at_min_lr:
                     best_fid_at_min_lr = fid_test
                     evals_without_improvement_at_min_lr = 0
@@ -926,17 +1106,45 @@ class TrainingPipeline:
                     evals_without_improvement_at_min_lr += 1
 
                 if consecutive_min_lr_escapes >= self.config.min_lr_escape_limit:
-                    Log.info(f"Stopping: {consecutive_min_lr_escapes} consecutive escapes at min_lr")
-                    return escape_attempts, epochs_no_improve, consecutive_min_lr_escapes, evals_without_improvement_at_min_lr, best_fid_at_min_lr, True
-                elif evals_without_improvement_at_min_lr >= self.config.loss_plateau_patience:
-                    Log.info(f"Stopping: no fidelity improvement for {evals_without_improvement_at_min_lr} evals at min_lr")
-                    return escape_attempts, epochs_no_improve, consecutive_min_lr_escapes, evals_without_improvement_at_min_lr, best_fid_at_min_lr, True
+                    Log.info(
+                        f"Stopping: {consecutive_min_lr_escapes} consecutive escapes at min_lr"
+                    )
+                    return (
+                        escape_attempts,
+                        epochs_no_improve,
+                        consecutive_min_lr_escapes,
+                        evals_without_improvement_at_min_lr,
+                        best_fid_at_min_lr,
+                        True,
+                    )
+                elif (
+                    evals_without_improvement_at_min_lr
+                    >= self.config.loss_plateau_patience
+                ):
+                    Log.info(
+                        f"Stopping: no fidelity improvement for {evals_without_improvement_at_min_lr} evals at min_lr"
+                    )
+                    return (
+                        escape_attempts,
+                        epochs_no_improve,
+                        consecutive_min_lr_escapes,
+                        evals_without_improvement_at_min_lr,
+                        best_fid_at_min_lr,
+                        True,
+                    )
             else:
                 consecutive_min_lr_escapes = 0
                 evals_without_improvement_at_min_lr = 0
                 best_fid_at_min_lr = -1.0
 
-            return escape_attempts, epochs_no_improve, consecutive_min_lr_escapes, evals_without_improvement_at_min_lr, best_fid_at_min_lr, False
+            return (
+                escape_attempts,
+                epochs_no_improve,
+                consecutive_min_lr_escapes,
+                evals_without_improvement_at_min_lr,
+                best_fid_at_min_lr,
+                False,
+            )
 
     def _finalize_training(self, i_train, u_train, i_test, u_test, epoch: int) -> tuple:
         """Finalize training: restore best weights and return final metrics."""
@@ -993,7 +1201,9 @@ class TrainingPipeline:
         except AttributeError:
             pass  # Older PyTorch versions
 
-    def _save_checkpoint(self, epoch: int, is_best: bool = False, fid_test: float | None = None):
+    def _save_checkpoint(
+        self, epoch: int, is_best: bool = False, fid_test: float | None = None
+    ):
         """Save training checkpoint to CPU.
 
         Serializes model state, optimizer, scheduler, best fidelity, best weights,
@@ -1012,9 +1222,16 @@ class TrainingPipeline:
         -------
         None
         """
-        scheduler_state = self.trainer.scheduler.state_dict() if self.trainer.scheduler is not None else None
+        scheduler_state = (
+            self.trainer.scheduler.state_dict()
+            if self.trainer.scheduler is not None
+            else None
+        )
         # Save requires_grad state for all parameters to correctly restore optimizer param groups
-        param_requires_grad = {name: param.requires_grad for name, param in self.trainer.model.named_parameters()}
+        param_requires_grad = {
+            name: param.requires_grad
+            for name, param in self.trainer.model.named_parameters()
+        }
 
         assert self.trainer.optimizer is not None
         checkpoint = {
@@ -1034,7 +1251,10 @@ class TrainingPipeline:
         if is_best:
             path = self._checkpoint_path / f"checkpoint_{self._ckpt_prefix}_best.pkl"
         else:
-            path = self._checkpoint_path / f"checkpoint_{self._ckpt_prefix}_epoch_{epoch}.pkl"
+            path = (
+                self._checkpoint_path
+                / f"checkpoint_{self._ckpt_prefix}_epoch_{epoch}.pkl"
+            )
         with open(path, "wb") as f:
             pickle.dump(checkpoint, f, protocol=pickle.HIGHEST_PROTOCOL)
         Log.checkpoint(str(path))
@@ -1045,7 +1265,9 @@ class TrainingPipeline:
             if keep > 0:
                 # Find all periodic checkpoints for this arch/N
                 pattern = f"checkpoint_{self._ckpt_prefix}_epoch_*.pkl"
-                checkpoints = sorted(self._checkpoint_path.glob(pattern), key=lambda p: p.stat().st_mtime)
+                checkpoints = sorted(
+                    self._checkpoint_path.glob(pattern), key=lambda p: p.stat().st_mtime
+                )
                 for old_ckpt in checkpoints[:-keep]:
                     try:
                         old_ckpt.unlink()
@@ -1083,9 +1305,13 @@ class TrainingPipeline:
         # Reinitialize optimizer with correct param groups before loading state
         # Extract base LR from checkpoint's optimizer state (first param group's LR / multiplier)
         ckpt_opt_state = checkpoint["optimizer_state"]
-        if ckpt_opt_state and 'param_groups' in ckpt_opt_state and ckpt_opt_state['param_groups']:
-            first_pg = ckpt_opt_state['param_groups'][0]
-            base_lr = first_pg.get('lr', self.config.initial_lr)
+        if (
+            ckpt_opt_state
+            and "param_groups" in ckpt_opt_state
+            and ckpt_opt_state["param_groups"]
+        ):
+            first_pg = ckpt_opt_state["param_groups"][0]
+            base_lr = first_pg.get("lr", self.config.initial_lr)
             self.trainer.init_optimizer(base_lr)
         else:
             self.trainer.init_optimizer(self.config.initial_lr)
@@ -1110,7 +1336,9 @@ class TrainingPipeline:
 
         return checkpoint["epoch"]
 
-    def plot_training_results(self, save_path: str | None = None, show: bool = False) -> matplotlib.figure.Figure:
+    def plot_training_results(
+        self, save_path: str | None = None, show: bool = False
+    ) -> matplotlib.figure.Figure:
         """
         Plot training loss, test and train fidelity, target fidelity, and learning rate.
 
@@ -1143,7 +1371,9 @@ class TrainingPipeline:
         # Fidelity panel
         ax_fid.plot(ev["epoch"], ev["fid_train"], label="Train fidelity")
         ax_fid.plot(ev["epoch"], ev["fid_test"], label="Test fidelity")
-        ax_fid.axhline(self.config.target_fidelity, color="r", linestyle="--", label="Target")
+        ax_fid.axhline(
+            self.config.target_fidelity, color="r", linestyle="--", label="Target"
+        )
         ax_fid.set_ylabel("Fidelity")
         ax_fid.grid(True, alpha=0.3)
         ax_fid.legend(loc="lower right")
@@ -1155,7 +1385,13 @@ class TrainingPipeline:
         ax_loss.grid(True, alpha=0.3)
 
         ax_lr = ax_loss.twinx()
-        ax_lr.semilogy(ev["epoch"], ev["lr"], color="tab:green", linestyle=":", label="Learning rate")
+        ax_lr.semilogy(
+            ev["epoch"],
+            ev["lr"],
+            color="tab:green",
+            linestyle=":",
+            label="Learning rate",
+        )
         ax_lr.set_ylabel("Learning rate (log scale)")
 
         lines, labels = ax_loss.get_legend_handles_labels()
@@ -1225,7 +1461,6 @@ class TrainingPipeline:
             "dtype": dtype,
             "total_trainable_params": total_params,
             "xtalk_nonzero_elements": xtalk_nz,
-
             # Training config
             "max_epochs": config.max_epochs,
             "check_interval": config.check_interval,
@@ -1245,27 +1480,42 @@ class TrainingPipeline:
         }
 
         # Pipeline stats (from self history)
-        stats.update({
-            "epochs_trained": self.eval_history["epoch"][-1] if self.eval_history["epoch"] else 0,
-            "best_test_fidelity": self.best_overall_fidelity,
-            "final_train_fidelity": self.eval_history["fid_train"][-1] if self.eval_history["fid_train"] else None,
-            "final_test_fidelity": self.eval_history["fid_test"][-1] if self.eval_history["fid_test"] else None,
-            "num_eval_points": len(self.eval_history["epoch"]),
-            "final_loss": self.loss_history["loss"][-1] if self.loss_history["loss"] else None,
-            "final_lr": self.eval_history["lr"][-1] if self.eval_history["lr"] else None,
-            "xtalk_fixes": sum(self.xtalk_history["n_ill"]),
-            "xtalk_fix_events": len(self.xtalk_history["n_ill"]),
-        })
+        stats.update(
+            {
+                "epochs_trained": self.eval_history["epoch"][-1]
+                if self.eval_history["epoch"]
+                else 0,
+                "best_test_fidelity": self.best_overall_fidelity,
+                "final_train_fidelity": self.eval_history["fid_train"][-1]
+                if self.eval_history["fid_train"]
+                else None,
+                "final_test_fidelity": self.eval_history["fid_test"][-1]
+                if self.eval_history["fid_test"]
+                else None,
+                "num_eval_points": len(self.eval_history["epoch"]),
+                "final_loss": self.loss_history["loss"][-1]
+                if self.loss_history["loss"]
+                else None,
+                "final_lr": self.eval_history["lr"][-1]
+                if self.eval_history["lr"]
+                else None,
+                "xtalk_fixes": sum(self.xtalk_history["n_ill"]),
+                "xtalk_fix_events": len(self.xtalk_history["n_ill"]),
+            }
+        )
 
         # Optimizer state (from trainer.optimizer)
         if trainer.optimizer is not None:
             stats["optimizer"] = {
                 "lr_per_group": [pg["lr"] for pg in trainer.optimizer.param_groups],
-                "group_names": [pg.get("name", "unnamed") for pg in trainer.optimizer.param_groups],
+                "group_names": [
+                    pg.get("name", "unnamed") for pg in trainer.optimizer.param_groups
+                ],
             }
 
         if save_path is not None:
             import json
+
             path = pathlib.Path(save_path)
             path.parent.mkdir(parents=True, exist_ok=True)
             with open(path, "w") as f:
