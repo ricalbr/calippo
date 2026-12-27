@@ -1,6 +1,7 @@
 """Tests for calibration.py - TrainingPipeline, Trainer, and config classes."""
 
 import pickle
+import sys
 import types
 from unittest.mock import patch
 
@@ -10,6 +11,7 @@ import torch
 from calippo.calibration import (
     TrainingConfig,
     apply_constraints,
+    read_checkpoint,
     state_dict_to_cpu,
     reinitialize_model_parameters,
     repair_crosstalk,
@@ -467,6 +469,19 @@ def test_configs_of_old_checkpoints_can_be_read():
     assert pickle.loads(b"ccalippo.calibration\nEscapeConfig\n.") is types.SimpleNamespace
 
 
+@pytest.mark.parametrize("module", ["calibration", "__main__", "calippo.calibration"])
+def test_checkpoints_saved_from_another_folder_can_be_read(tmp_path, module):
+    """The name of the module depends on how ``calibration.py`` was run."""
+    before = {name: sys.modules.get(name) for name in ("calibration", "__main__")}
+    for name, expected in (("TrainingConfig", TrainingConfig), ("EscapeConfig", types.SimpleNamespace)):
+        (tmp_path / "checkpoint.pkl").write_bytes(f"c{module}\n{name}\n.".encode())
+        assert read_checkpoint(tmp_path / "checkpoint.pkl") is expected
+    (tmp_path / "checkpoint.pkl").write_bytes(b"not a pickle")
+    with pytest.raises(pickle.UnpicklingError):
+        read_checkpoint(tmp_path / "checkpoint.pkl")
+    assert {name: sys.modules.get(name) for name in before} == before
+
+
 class TestTrainingFromScratch:
     def test_same_seed_does_not_start_at_the_truth(self, synthetic_file, tmp_path):
         arch, _, truth = synthetic_file
@@ -652,12 +667,30 @@ class TestTrainingFromScratch:
         state = {k: v.clone() for k, v in first.trainer.model.state_dict().items()}
         structured = first.trainer.structure is not None
 
-        second = _pipeline(arch, tmp_path, seed=1, max_epochs=11)
+        second = _pipeline(arch, tmp_path, seed=1, max_epochs=epochs + 11)
         loader = DataLoader.from_file(path, n_params=params)
         test = loader.get_full_test()
         before = first.trainer.evaluate(*test)
         second._load_checkpoint(next(iter(tmp_path.glob(f"*epoch_{epochs}.pkl"))))
         assert (second.trainer.structure is not None) == structured
         assert all(torch.equal(v, state[k]) for k, v in second.trainer.model.state_dict().items())
-        second.run(loader, resume_from=str(next(iter(tmp_path.glob(f"*epoch_{epochs}.pkl")))))
+        reached, last, _ = second.run(loader, resume_from=str(next(iter(tmp_path.glob(f"*epoch_{epochs}.pkl")))))
         assert second.trainer.evaluate(*test) > before - 0.005
+        # the epochs go on from those of the checkpoint, and max_epochs is the total
+        assert last == epochs + 10 or reached
+        history = first.eval_history["epoch"]
+        assert history[-1] == epochs
+        assert second.eval_history["epoch"] == [*history, *range(epochs + 5, last + 1, 5)]
+        assert second.loss_history["epoch"] == second.eval_history["epoch"]
+
+    def test_resume_a_finished_training(self, synthetic_file, tmp_path):
+        """No epochs left: nothing changes."""
+        arch, path, _ = synthetic_file
+        first, second = (_pipeline(arch, tmp_path, seed=1, max_epochs=21) for _ in range(2))
+        loader = DataLoader.from_file(path, n_params=first.trainer.model.training_parameters)
+        first.run(loader)
+        first._save_checkpoint(20)
+        reached, last, fidelity = second.run(loader, resume_from=str(next(tmp_path.glob("*epoch_20.pkl"))))
+        assert not reached and last == 20
+        assert fidelity == pytest.approx(first.trainer.evaluate(*loader.get_full_test()), abs=1e-6)
+        assert second.eval_history == first.eval_history

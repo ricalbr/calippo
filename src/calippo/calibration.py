@@ -28,6 +28,7 @@ import json
 import math
 import pathlib
 import pickle
+import sys
 import time
 import types
 from dataclasses import asdict, dataclass
@@ -107,6 +108,23 @@ def __getattr__(name: str):
     if name == "TrainingHyperparams" or name.endswith("Config"):
         return types.SimpleNamespace
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+
+def read_checkpoint(path: str | pathlib.Path) -> dict:
+    """Checkpoints of December 2026 look for their config class in ``calibration`` or ``__main__``, because this file was
+    run from its own folder. While they are read, both names mean this module."""
+    names = ("calibration", "__main__")
+    before = {name: sys.modules.get(name) for name in names}
+    sys.modules.update(dict.fromkeys(names, sys.modules[__name__]))
+    try:
+        with open(path, "rb") as f:
+            return pickle.load(f)
+    finally:
+        for name, module in before.items():
+            if module is None:
+                del sys.modules[name]
+            else:
+                sys.modules[name] = module
 
 
 def apply_constraints(model: Mesh) -> None:
@@ -329,7 +347,8 @@ class TrainingPipeline:
     def run(
         self, loader: DataLoader, resume_from: str | None = None
     ) -> tuple[bool, int, float]:
-        """Calibrate, from random phases or from the checkpoint ``resume_from``.
+        """Calibrate, from random phases or from the checkpoint ``resume_from``. The epochs go on from those of the
+        checkpoint, and ``max_epochs`` is the total.
 
         Returns whether the target was reached, the last epoch and the test fidelity.
         """
@@ -348,8 +367,10 @@ class TrainingPipeline:
             config.accumulation_steps = (
                 4 if model.n_modes > 24 else 2 if model.n_modes > 16 else 1
             )
+        first_epoch = 0
         if resume_from:
-            Log.resume(self._load_checkpoint(resume_from), 1)
+            first_epoch = self._load_checkpoint(resume_from) + 1
+            Log.resume(first_epoch - 1, 1)
         else:
             self._start()
         restart_lr = trainer.lr
@@ -362,8 +383,8 @@ class TrainingPipeline:
         good_fidelity = 1 - (1 - config.restart_fidelity) * max(1, model.n_modes / 20)
 
         best_loss, stuck, restarts, attempts, attempts_at_min_lr = math.inf, 0, 0, 0, 0
-        epoch, fid_test, start_time = -1, -1.0, time.perf_counter()
-        for epoch in range(config.max_epochs):
+        epoch, fid_test, start_time = first_epoch - 1, -1.0, time.perf_counter()
+        for epoch in range(first_epoch, config.max_epochs):
             loss = trainer.train_one_epoch(batches)
             if loss < best_loss * (1 - config.min_loss_rel_delta):
                 best_loss, stuck = loss, 0
@@ -597,9 +618,7 @@ class TrainingPipeline:
 
     def _load_checkpoint(self, path: str | pathlib.Path) -> int:
         """Restore a checkpoint and return its epoch."""
-        with open(path, "rb") as f:
-            checkpoint = pickle.load(f)
-
+        checkpoint = read_checkpoint(path)
         trainer, model = self.trainer, self.trainer.model
         model.load_state_dict(checkpoint["model_state"])
         for name, param in model.named_parameters():

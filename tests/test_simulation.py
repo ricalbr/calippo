@@ -1,6 +1,7 @@
 """Tests for synthetic data generation and calibration."""
 
 import pathlib
+import pickle
 
 import pytest
 import torch
@@ -366,21 +367,22 @@ class TestDataGenerationEdgeCases:
         # N=2: n_phases = 2*1 = 2
         assert data["currents"].shape[1] == 2
 
-    def test_generate_synthetic_dataset_no_noise(self, dtype: torch.dtype, device: torch.device):
-        """Test dataset generation with zero noise."""
-        cal_path, data_path = generate_synthetic_dataset(
-            n_modes=6,
-            arch="bell",
-            noise=0.0,
-            dtype=dtype,
-            seed=42,
-        )
-        import pickle
+    def test_generate_synthetic_dataset_no_noise(self, dtype: torch.dtype, device: torch.device, temp_data_dir):
+        """``noise`` is how much the heaters differ from each other: without it the heat is exactly the nominal one. The
+        static phases are still random, because they are what a calibration has to find."""
+        cal_path, data_path = generate_synthetic_dataset(n_modes=6, arch="bell", noise=0.0, dtype=dtype, seed=42)
+        assert temp_data_dir in data_path.parents and temp_data_dir in cal_path.parents  # not in the repository
+        model = Bell(6, non_linear=True, unbalanced_beam_splitters=True, dtype=dtype, device=device, verbose=False)
+        model.load_calibration(cal_path)
+        torch.testing.assert_close(model.xtalk.detach(), model.compute_crosstalk_matrix(6, dtype=dtype, device=device))
+        nl_factor = model.nl_factor.detach()[model.static_phases_mask]
+        torch.testing.assert_close(nl_factor, nl_factor[:1].expand_as(nl_factor))
+        assert model.static_phases.detach()[model.static_phases_mask].std() > 0.5
 
         with open(data_path, "rb") as f:
             data = pickle.load(f)
-        u_the = data["u_the"].to(device)
-        u_exp = data["u_exp"].to(device)
-        fid = amplitude_fidelity(torch.abs(u_the), torch.sqrt(u_exp)).mean().item()
-        # With no noise, should have very high fidelity (only cross-talk difference)
-        assert fid > 0.95
+        with torch.no_grad():
+            torch.testing.assert_close(
+                model(data["currents"].to(device)) ** 2, data["u_exp"].to(device), atol=1e-5, rtol=0
+            )
+        assert amplitude_fidelity(data["u_the"].abs(), data["u_exp"].sqrt()).mean() < 0.95  # not calibrated yet

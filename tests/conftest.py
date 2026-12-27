@@ -7,6 +7,7 @@ from typing import Generator
 import pytest
 import torch
 
+from calippo import simulation
 from calippo.calibration import (
     TrainingConfig,
 )
@@ -29,6 +30,14 @@ def temp_data_dir() -> Generator[pathlib.Path, None, None]:
     """Temporary directory for test data that cleans up after session."""
     with tempfile.TemporaryDirectory() as tmpdir:
         yield pathlib.Path(tmpdir)
+
+
+@pytest.fixture(scope="session", autouse=True)
+def datasets_in_a_temporary_folder(temp_data_dir: pathlib.Path) -> Generator[None, None, None]:
+    """The tests must not overwrite the datasets of the repository."""
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(simulation, "DATA_DIR", temp_data_dir)
+        yield
 
 
 @pytest.fixture
@@ -75,7 +84,7 @@ def synthetic_calibration_params() -> dict:
 
 # TrainingConfig fixtures with test-friendly defaults
 @pytest.fixture
-def training_config(seed: int) -> TrainingConfig:
+def training_config(seed: int, tmp_path: pathlib.Path) -> TrainingConfig:
     """TrainingConfig with fast test settings (low epochs, frequent checks)."""
     return TrainingConfig(
         max_epochs=100,
@@ -84,7 +93,7 @@ def training_config(seed: int) -> TrainingConfig:
         initial_lr=1e-3,
         min_lr=1e-4,
         checkpoint_interval=50,
-        checkpoint_dir="test_checkpoints/",
+        checkpoint_dir=str(tmp_path / "checkpoints"),
         min_checkpoint_epoch=10,
         min_checkpoint_fidelity=0.9,
         checkpoint_keep_last=2,

@@ -33,6 +33,8 @@ from calippo.models.base import Mesh
 from calippo.tools import amplitude_fidelity
 from calippo.train_logger import Log
 
+DATA_DIR = pathlib.Path(__file__).resolve().parents[2] / "data"  # where the datasets and their calibrations are written
+
 
 def generate_random_calibration(
     model: Mesh,
@@ -172,7 +174,8 @@ def generate_synthetic_dataset(
     falloff : float, optional
         Exponent of the decrease of the heat with the distance. Default is 1.
     noise : float, optional
-        Largest relative error of the cross-talk and non-linear factors. Default is 0.05.
+        Largest relative error of the cross-talk and non-linear factors. Default is 0.05. The static phases and the
+        beam splitters are random also without it.
     dtype : torch.dtype, optional
         Data type for tensors. Default is torch.float32.
     arch : str, optional
@@ -226,9 +229,8 @@ def generate_synthetic_dataset(
         f"N={n_modes}: total trainable params = {total_params}, samples = {num_samples} ({samples_per_param}x rounded up to 1k)"
     )
 
-    root_dir = pathlib.Path(__file__).resolve().parents[2]
-    cal_dir = root_dir / "data" / "synthetic_calibrations" / f"{arch.upper()}{n_modes}"
-    data_dir = root_dir / "data" / "synthetic_datasets" / f"{arch.upper()}{n_modes}"
+    cal_dir = DATA_DIR / "synthetic_calibrations" / f"{arch.upper()}{n_modes}"
+    data_dir = DATA_DIR / "synthetic_datasets" / f"{arch.upper()}{n_modes}"
     cal_dir.mkdir(parents=True, exist_ok=True)
     data_dir.mkdir(parents=True, exist_ok=True)
 
