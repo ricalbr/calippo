@@ -98,6 +98,16 @@ The defaults of `TrainingConfig` work for every number of modes. To continue an 
 
 Both have `N(N-1)` heater positions, of which `(N-1)²` change the output powers, and share the calibration file format.
 
+## Scripts
+
+In a clone of the repository, `scripts/calibrate.py` tests the calibration from the terminal and prints a table of the results:
+
+```bash
+python scripts/calibrate.py bell 6                       # a random chip
+python scripts/calibrate.py clements 12 --seeds 1 2 3    # several trainings on the same chip
+python scripts/calibrate.py clements 6 --data data/clements_6modes_chromium_vienna/20261117_PIC6810.pkl
+```
+
 ## Development
 
 ```bash
