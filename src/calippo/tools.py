@@ -10,6 +10,9 @@ PyTorch tensor-based implementation supporting batched operations.
 from __future__ import annotations
 
 import math
+import pathlib
+import pickle
+from typing import Any
 
 import torch
 
@@ -36,6 +39,15 @@ def get_device(device: str | torch.device | None = None) -> torch.device:
         print("CUDA requested but not available: falling back to CPU.")
         device = torch.device("cpu")
     return device
+
+
+def save_pickle(path: str | pathlib.Path, data: Any) -> pathlib.Path:
+    """Write ``data`` to a pickle file, creating its folder if needed. Returns the path."""
+    path = pathlib.Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with open(path, "wb") as f:
+        pickle.dump(data, f, protocol=pickle.HIGHEST_PROTOCOL)
+    return path
 
 
 def sinkhorn(

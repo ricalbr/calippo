@@ -372,6 +372,27 @@ class TestPropagation:
         assert torch.equal(model(currents), expected)
 
 
+@pytest.mark.parametrize("arch", [Bell, Clements])
+@pytest.mark.parametrize("nl_ampl", ["positive", "negative", "mixed", "some zeros"])
+def test_currents_undo_the_non_linear_factors(arch, nl_ampl):
+    """Whatever their sign. The non-linear part used to be ignored for all the heaters if one factor was zero."""
+    model = arch(6, non_linear=True, verbose=False, dtype=torch.float64)
+    used = model.static_phases_mask
+    factor = torch.linspace(-1, 1, model.n_phases, dtype=torch.float64)
+    factor = {
+        "positive": 5 * factor.abs(),
+        "negative": -factor.abs(),
+        "mixed": factor,
+        "some zeros": factor.clamp(min=0),
+    }
+    with torch.no_grad():
+        model.nl_factor.copy_(factor[nl_ampl] * 1e-3 * used)  # up to 10% at 10 mA
+    phases = 2 * torch.pi * torch.rand(20, model.n_phases, dtype=torch.float64)
+    error = model.phases_from_currents(model.currents_from_phases(phases)) - phases
+    error = torch.remainder(error + torch.pi, 2 * torch.pi) - torch.pi
+    assert error[:, used].abs().max() < 1e-9
+
+
 class TestCrosstalkMatrix:
     """The cross-talk matrix comes from the heat on the waveguides, for any number of modes."""
 
@@ -400,6 +421,17 @@ class TestCrosstalkMatrix:
         assert (xtalk[sign == 0] == 0).all()
         assert (xtalk * sign >= 0).all()
         assert (xtalk.diagonal()[sign.diagonal() != 0] > 0).all()
+
+    @pytest.mark.parametrize(
+        "arch, n_modes, n_free", [(Bell, 6, 8), (Bell, 12, 50), (Clements, 6, 24), (Clements, 12, 355)]
+    )
+    def test_free_signs(self, arch, n_modes, n_free, dtype):
+        """Heaters at the same distance from both arms: no net heat, whatever the profile."""
+        model = arch(n_modes, dtype=dtype, verbose=False)
+        assert len(model.xtalk_sign_free) == n_free
+        other = arch.compute_crosstalk_matrix(n_modes, 0.013, 0.415, 0.4, dtype=dtype)
+        no_net_heat = model.xtalk_mask & (other.to(model.device) == 0)
+        assert torch.equal(model.xtalk_sign_free, no_net_heat.flatten().nonzero().squeeze(1))
 
     def test_defaults_agree_with_the_measured_chips(self):
         """Mean coefficients of the two 6 mode chromium chips."""

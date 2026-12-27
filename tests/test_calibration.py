@@ -48,7 +48,7 @@ def clements_model(device: torch.device, dtype: torch.dtype):
 
 
 @pytest.fixture
-def training_config():
+def training_config(tmp_path):
     return TrainingConfig(
         max_epochs=50,
         check_interval=5,
@@ -56,15 +56,12 @@ def training_config():
         initial_lr=1e-3,
         min_lr=1e-4,
         checkpoint_interval=25,
-        checkpoint_dir="test_checkpoints/",
+        checkpoint_dir=str(tmp_path / "checkpoints"),
         min_checkpoint_epoch=10,
         min_checkpoint_fidelity=0.9,
         checkpoint_keep_last=2,
         escape_patience=5,
         max_escape_attempts=2,
-        xt_check_interval=10,
-        xt_early_epoch_threshold=10,
-        xt_early_check_divisor=1,
         curriculum_nl_fidelity=0.95,
         curriculum_sigma_fidelity=0.9,
         overfit_patience=2,
@@ -113,36 +110,19 @@ class TestTrainingConfig:
 class TestApplyConstraints:
     """Tests for apply_constraints function."""
 
-    def test_apply_constraints_xtalk_nonnegative(self, bell_model):
+    @pytest.mark.parametrize("arch", [Bell, Clements])
+    @pytest.mark.parametrize("non_linear", [True, False])
+    def test_only_the_signs_fixed_by_the_layout(self, arch, non_linear):
+        model = arch(6, non_linear=non_linear, unbalanced_beam_splitters=True, verbose=False)
         with torch.no_grad():
-            bell_model.xtalk.fill_(-0.5)
-            bell_model.xtalk_sign.fill_(1.0)
-
-        apply_constraints(bell_model)
-
-        # After constraint: xtalk = abs(xtalk) * sign
-        # So it should be non-negative where sign is positive
-        masked_xtalk = bell_model.xtalk * bell_model.xtalk_mask
-        assert (masked_xtalk >= -1e-6).all()
-
-    def test_apply_constraints_nl_factor(self, bell_model):
-        with torch.no_grad():
-            bell_model.nl_factor.fill_(-0.5)
-
-        apply_constraints(bell_model)
-
-        assert (bell_model.nl_factor >= 0).all()
-
-    def test_apply_constraints_linear_model(self, device: torch.device, dtype: torch.dtype):
-        model = Bell(n_modes=6, non_linear=False, unbalanced_beam_splitters=False, dtype=dtype, device=device, verbose=False)
-        with torch.no_grad():
-            model.xtalk.fill_(-0.5)
-            model.xtalk_sign.fill_(1.0)  # type: ignore[attr-defined]
-
-        apply_constraints(model)  # Should not crash
-
-        masked_xtalk = model.xtalk * model.xtalk_mask.to(dtype)  # type: ignore[operator]
-        assert (masked_xtalk >= -1e-6).all()
+            for param in (model.xtalk, model.nl_factor):
+                param.copy_(torch.randn_like(param))
+        xtalk, nl_factor = model.xtalk.detach().clone(), model.nl_factor.detach().clone()
+        apply_constraints(model)
+        expected = xtalk.abs() * model.xtalk_sign
+        expected.view(-1)[model.xtalk_sign_free] = xtalk.view(-1)[model.xtalk_sign_free]
+        assert torch.equal(model.xtalk, expected)
+        assert torch.equal(model.nl_factor, nl_factor)
 
 
 class TestStateDictToCPU:
@@ -483,6 +463,51 @@ def test_checkpoints_saved_from_another_folder_can_be_read(tmp_path, module):
 
 
 class TestTrainingFromScratch:
+    @pytest.mark.parametrize("arch", [Bell, Clements])
+    def test_signs_that_the_layout_does_not_fix(self, arch, tmp_path):
+        """Heaters less resistive when hot, as on the measured chromium chips, and errors large enough to give both signs
+        to the coefficients of the heaters halfway between two arms."""
+        torch.manual_seed(5)
+        chip = arch(6, non_linear=True, unbalanced_beam_splitters=True, dtype=torch.float32, verbose=False)
+        with torch.no_grad():
+            values = generate_random_calibration(chip, noise=0.1)
+            values[2].neg_()
+            for param, value in zip((chip.static_phases, chip.xtalk, chip.nl_factor, chip.sigma), values):
+                param.copy_(value)
+            currents = torch.rand(3000, chip.n_phases) * 10
+            power = chip(currents) ** 2
+        free = chip.xtalk_sign_free
+        assert ((chip.xtalk * chip.xtalk_sign).view(-1)[free] < 0).any()
+
+        pipeline = _pipeline(arch, tmp_path, seed=1, max_epochs=1500)
+        loader = DataLoader(currents, power, torch.zeros_like(power), n_params=chip.training_parameters)
+        reached, _, _ = pipeline.run(loader)
+        assert reached
+        found = pipeline.trainer.model
+        assert (found.nl_factor[chip.static_phases_mask] < 0).float().mean() > 0.9
+        torch.testing.assert_close(
+            found.xtalk.detach().view(-1)[free], chip.xtalk.detach().view(-1)[free], atol=5e-4, rtol=0
+        )
+
+    def test_counts_starts_and_repairs(self, synthetic_file, tmp_path):
+        """What the training had to do, for the report. ``repair_crosstalk`` always finds 2 bad coefficients here."""
+        arch, path, _ = synthetic_file
+        pipeline = _pipeline(arch, tmp_path, seed=1, max_epochs=20)
+        pipeline.config.finetune_patience = pipeline.config.check_interval = 1
+        pipeline.config.min_loss_rel_delta = 1.0  # nothing counts as progress
+        pipeline.config.max_escape_attempts = 3
+        pipeline.trainer.evaluate = lambda currents, target: 0.97  # good for a start, not for the free cross-talk
+        loader = DataLoader.from_file(path, n_params=pipeline.trainer.model.training_parameters)
+        start = pipeline._start
+        with patch("calippo.calibration.repair_crosstalk", return_value=2) as repair, patch.object(
+            pipeline, "_start", side_effect=start
+        ) as starts:
+            pipeline.run(loader)
+        assert repair.call_count > 1 and starts.call_count > 1
+        stats = pipeline.export_stats()
+        assert stats["random_starts"] == starts.call_count
+        assert stats["repaired_crosstalk"] == 2 * repair.call_count
+
     def test_same_seed_does_not_start_at_the_truth(self, synthetic_file, tmp_path):
         arch, _, truth = synthetic_file
         pipeline = _pipeline(arch, tmp_path, seed=42, max_epochs=1)
@@ -509,7 +534,6 @@ class TestTrainingFromScratch:
         pipeline = _pipeline(arch, tmp_path, seed=1, max_epochs=6)  # free, 3 reductions, restart
         pipeline.config.finetune_patience = pipeline.config.check_interval = 1
         pipeline.config.min_loss_rel_delta = 1.0  # nothing counts as progress
-        pipeline.config.xt_check_interval = 0
         trainer, start, starts = pipeline.trainer, pipeline._start, []
         trainer.evaluate = lambda currents, target: fidelity
         pipeline._start = lambda: (starts.append(trainer.structure), start())
@@ -519,6 +543,21 @@ class TestTrainingFromScratch:
         assert (trainer.structure is None) == (n_starts == 1)
         if n_starts == 2:
             assert trainer.lr == pipeline.config.initial_lr
+
+    def test_stops_at_the_smallest_learning_rate(self, synthetic_file, tmp_path):
+        """Halved from 0.1 to the last value that is not below ``min_lr``, then nothing is left to try."""
+        arch, path, _ = synthetic_file
+        pipeline = _pipeline(arch, tmp_path, seed=1, max_epochs=100)
+        pipeline.config.finetune_patience = pipeline.config.check_interval = 1
+        pipeline.config.min_loss_rel_delta = 1.0  # nothing counts as progress
+        pipeline.config.min_lr, pipeline.config.max_restarts = 0.02, 0
+        pipeline.trainer.evaluate = lambda currents, target: 0.995
+        with patch("calippo.calibration.repair_crosstalk", return_value=0):
+            reached, last, _ = pipeline.run(
+                DataLoader.from_file(path, n_params=pipeline.trainer.model.training_parameters)
+            )
+        assert not reached and last < 10
+        assert sorted(set(pipeline.eval_history["lr"])) == pytest.approx([0.025, 0.05, 0.1])
 
     @staticmethod
     def _start_epochs(tmp_path, n_modes, fidelity, loss_of_start, max_epochs):
@@ -661,6 +700,7 @@ class TestTrainingFromScratch:
     def test_resume_keeps_the_fidelity(self, synthetic_file, tmp_path, epochs):
         arch, path, _ = synthetic_file
         first = _pipeline(arch, tmp_path, seed=1, max_epochs=epochs + 1)
+        first.config.target_fidelity = 2.0  # never reached: both run to their last epoch
         params = first.trainer.model.training_parameters
         first.run(DataLoader.from_file(path, n_params=params))
         first._save_checkpoint(epochs)
@@ -668,16 +708,18 @@ class TestTrainingFromScratch:
         structured = first.trainer.structure is not None
 
         second = _pipeline(arch, tmp_path, seed=1, max_epochs=epochs + 11)
+        second.config.target_fidelity = 2.0
         loader = DataLoader.from_file(path, n_params=params)
         test = loader.get_full_test()
         before = first.trainer.evaluate(*test)
         second._load_checkpoint(next(iter(tmp_path.glob(f"*epoch_{epochs}.pkl"))))
         assert (second.trainer.structure is not None) == structured
         assert all(torch.equal(v, state[k]) for k, v in second.trainer.model.state_dict().items())
-        reached, last, _ = second.run(loader, resume_from=str(next(iter(tmp_path.glob(f"*epoch_{epochs}.pkl")))))
+        _, last, _ = second.run(loader, resume_from=str(next(iter(tmp_path.glob(f"*epoch_{epochs}.pkl")))))
         assert second.trainer.evaluate(*test) > before - 0.005
         # the epochs go on from those of the checkpoint, and max_epochs is the total
-        assert last == epochs + 10 or reached
+        assert last == epochs + 10
+        assert second.n_starts == first.n_starts and second.n_repairs >= first.n_repairs
         history = first.eval_history["epoch"]
         assert history[-1] == epochs
         assert second.eval_history["epoch"] == [*history, *range(epochs + 5, last + 1, 5)]

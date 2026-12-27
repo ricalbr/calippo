@@ -14,15 +14,12 @@ generate_random_currents
     Generate random current vectors or batches for a mesh architecture.
 generate_synthetic_dataset
     Generate synthetic calibration and dataset for a given number of modes.
-generate_all_synthetic_datasets
-    Generate synthetic calibration and datasets for multiple mode counts.
 """
 
 from __future__ import annotations
 
 import math
 import pathlib
-import pickle
 import time
 from typing import Any
 
@@ -30,10 +27,10 @@ import torch
 
 from calippo.models import Bell, Clements
 from calippo.models.base import Mesh
-from calippo.tools import amplitude_fidelity
+from calippo.tools import amplitude_fidelity, save_pickle
 from calippo.train_logger import Log
 
-DATA_DIR = pathlib.Path(__file__).resolve().parents[2] / "data"  # where the datasets and their calibrations are written
+DATA_DIR = pathlib.Path(__file__).resolve().parents[2] / "data"  # default folder of the datasets and their calibrations
 
 
 def generate_random_calibration(
@@ -100,8 +97,10 @@ def generate_random_calibration(
 
     scatter = spread(P, 1) * spread(P, N)
     xtalk = model.compute_crosstalk_matrix(N, xtalk_ampl, decay_factor, falloff, scatter, **like)
-    # The model fixes the signs. Where the heat on the two arms is almost the same, the errors could change them
+    # The model fixes these signs. Where the heat on the two arms is almost the same, the errors could change them
+    kept = xtalk.view(-1)[model.xtalk_sign_free]
     xtalk = (xtalk * model.xtalk_sign).clamp_(min=0) * model.xtalk_sign
+    xtalk.view(-1)[model.xtalk_sign_free] = kept
 
     nl_factor = torch.zeros(P, **like)
     if model.non_linear:
@@ -136,9 +135,8 @@ def generate_random_currents(model: Mesh, current_ampl: float, batch_size: int |
     torch.Tensor
         Tensor of randomized currents in mA.
     """
-    if batch_size is None:
-        return torch.sqrt(torch.rand(model.n_phases, device=model.device, dtype=model.dtype)) * current_ampl
-    return torch.sqrt(torch.rand(batch_size, model.n_phases, device=model.device, dtype=model.dtype)) * current_ampl
+    shape = (model.n_phases,) if batch_size is None else (batch_size, model.n_phases)
+    return torch.rand(shape, device=model.device, dtype=model.dtype).sqrt() * current_ampl
 
 
 def generate_synthetic_dataset(
@@ -152,6 +150,7 @@ def generate_synthetic_dataset(
     dtype: torch.dtype = torch.float32,
     arch: str = "bell",
     seed: int | None = None,
+    folder: str | pathlib.Path | None = None,
 ) -> tuple[pathlib.Path, pathlib.Path]:
     """Generate synthetic calibration and dataset for a given number of modes.
 
@@ -182,139 +181,50 @@ def generate_synthetic_dataset(
         Architecture type ("bell" or "clements"). Default is "bell".
     seed : int, optional
         Random seed for reproducibility. Default is None.
+    folder : str or pathlib.Path, optional
+        Where to write ``synthetic_calibrations/`` and ``synthetic_datasets/``, replacing the files of the same mesh.
+        Default is ``data/`` in the repository.
 
     Returns
     -------
     tuple[pathlib.Path, pathlib.Path]
         Paths to the calibration file and dataset file.
     """
-
     if seed is not None:
         torch.manual_seed(seed)
+    start = time.perf_counter()
 
-    # Instantiate ground-truth processor and ideal reference processor
     mesh = Bell if arch.lower() == "bell" else Clements
-    gt_processor = mesh(
-        n_modes=n_modes,
-        non_linear=True,
-        unbalanced_beam_splitters=True,
-        dtype=dtype,
-        verbose=False,
-    )
-    ideal_processor = mesh(
-        n_modes=n_modes,
-        non_linear=True,
-        unbalanced_beam_splitters=True,
-        dtype=dtype,
-        verbose=False,
-    )
+    processor = mesh(n_modes, non_linear=True, unbalanced_beam_splitters=True, dtype=dtype, verbose=False)
+    if num_samples is None:  # rounded up to a multiple of 1000
+        num_samples = math.ceil(int(samples_per_param * processor.training_parameters) / 1000) * 1000
+    Log.info(f"N={n_modes}: {processor.training_parameters} trainable parameters, {num_samples} samples")
+
+    values = generate_random_calibration(processor, xtalk_ampl, decay_factor, falloff, noise=noise)
     # A phase shifter heats both arms. As in the lab, the largest current gives a 2pi difference between them
     self_gain = xtalk_ampl * (1 - decay_factor)
-    current_ampl = math.sqrt(2 * torch.pi / self_gain)
+    currents = generate_random_currents(processor, math.sqrt(2 * torch.pi / self_gain), num_samples)
 
-    # Re-initialize ideal processor with simple diagonal cross-talk (no off-diagonal crosstalk)
-    device = gt_processor.device
+    folder, name = pathlib.Path(folder or DATA_DIR), f"{arch.upper()}{n_modes}"
+    cal_path = folder / "synthetic_calibrations" / name / "calibration.pkl"
+    data_path = folder / "synthetic_datasets" / name / "dataset.pkl"
     with torch.no_grad():
-        ideal_xtalk = torch.eye(ideal_processor.n_phases, dtype=dtype, device=device) * self_gain
-        ideal_xtalk = ideal_xtalk * ideal_processor.xtalk_mask.to(dtype)
-        ideal_processor.xtalk.copy_(ideal_xtalk)
+        # Target: the new mesh is still ideal, without its cross-talk every phase depends on one current
+        processor.xtalk.zero_().fill_diagonal_(self_gain).mul_(processor.xtalk_mask)
+        u_the = processor.U_from_phases(processor.phases_from_currents(currents))
+        # Measurement: the same mesh with the random calibration
+        processor.export_calibration(cal_path, dict(zip(("static_phases", "xtalk", "nl_factor", "sigma"), values)))
+        processor.load_calibration(cal_path)
+        u_exp = processor(currents) ** 2  # power
 
-    # Dataset size
-    total_params = gt_processor.training_parameters
-    if num_samples is None:
-        num_samples = int(total_params * samples_per_param)
-        # Round up to nearest 1000
-        num_samples = ((num_samples + 999) // 1000) * 1000
-    Log.info(
-        f"N={n_modes}: total trainable params = {total_params}, samples = {num_samples} ({samples_per_param}x rounded up to 1k)"
-    )
-
-    cal_dir = DATA_DIR / "synthetic_calibrations" / f"{arch.upper()}{n_modes}"
-    data_dir = DATA_DIR / "synthetic_datasets" / f"{arch.upper()}{n_modes}"
-    cal_dir.mkdir(parents=True, exist_ok=True)
-    data_dir.mkdir(parents=True, exist_ok=True)
-
-    # Generate, export, and load random ground-truth calibration
-    sp, xt, nl, sigma = generate_random_calibration(
-        gt_processor,
-        xtalk_ampl=xtalk_ampl,
-        decay_factor=decay_factor,
-        falloff=falloff,
-        noise=noise,
-    )
-    cal_path = cal_dir / "calibration.pkl"
-    gt_processor.export_calibration(
-        cal_path,
-        state_dict={
-            "static_phases": sp,
-            "xtalk": xt,
-            "nl_factor": nl,
-            "sigma": sigma,
-        },
-    )
-    gt_processor.load_calibration(cal_path)
-
-    # Generate random currents and simulate ideal vs. experimental responses
-    Log.info(f"Synthetic Dataset Generation for N={n_modes}")
-    start_t = time.perf_counter()
-
-    currents = generate_random_currents(gt_processor, current_ampl=current_ampl, batch_size=num_samples)
-
-    with torch.no_grad():
-        phases_ideal = ideal_processor.phases_from_currents(currents)
-        u_the = ideal_processor.U_from_phases(phases_ideal)
-        u_exp = gt_processor(currents) ** 2  # optical power matrices |U_exp|^2
-
-    baseline_fid = amplitude_fidelity(u_the.abs(), torch.sqrt(u_exp)).mean().item()
-    Log.data(f"Samples generated : {num_samples}")
-    Log.data(f"Elapsed time      : {time.perf_counter() - start_t:.3f} s")
-    Log.data(f"Baseline fidelity : {baseline_fid:.4f}")
-
-    # Save dataset in the format expected by calibration.load_data()
-    dataset = {
-        "u_the": u_the.cpu(),
-        "u_exp": u_exp.cpu(),
-        "currents": currents.cpu(),
-    }
-    dataset_path = data_dir / "dataset.pkl"
-    with open(dataset_path, "wb") as f:
-        pickle.dump(dataset, f, protocol=pickle.HIGHEST_PROTOCOL)
-
-    Log.info(f"Dataset saved to  : {dataset_path}")
-    Log.info(f"Calibration saved to: {cal_path}")
-
-    return cal_path, dataset_path
+    save_pickle(data_path, {"u_the": u_the.cpu(), "u_exp": u_exp.cpu(), "currents": currents.cpu()})
+    Log.data(f"Baseline fidelity : {amplitude_fidelity(u_the, u_exp.sqrt()).mean().item():.4f}")
+    Log.info(f"Dataset saved to {data_path} ({time.perf_counter() - start:.1f} s)")
+    return cal_path, data_path
 
 
 if __name__ == "__main__":
-    mode_list = [6, 8, 12, 16, 20, 24, 32]
-    mode_list = [6, 8, 12, 16]
-    num_samples = None
-    samples_per_param = 1.5
-    xtalk_ampl = 0.07
-    decay_factor = 0.2
-    noise = 0.05
-    dtype = torch.float32
-    arch = "bell"
-    seed = 1312
-
-    results = {}
-    for n_modes in mode_list:
-        Log.info(f"Generating synthetic data for N={n_modes} modes".upper())
-        cal_path, data_path = generate_synthetic_dataset(
-            n_modes=n_modes,
-            num_samples=num_samples,
-            samples_per_param=samples_per_param,
-            xtalk_ampl=xtalk_ampl,
-            decay_factor=decay_factor,
-            noise=noise,
-            dtype=dtype,
-            arch=arch,
-            seed=seed + n_modes if seed is not None else None,
+    for n_modes in (6, 8, 12, 16):
+        generate_synthetic_dataset(
+            n_modes, samples_per_param=1.5, xtalk_ampl=0.07, decay_factor=0.2, arch="bell", seed=1312 + n_modes
         )
-        results[n_modes] = (cal_path, data_path)
-        print()
-
-    Log.info("\n\nSummary of generated datasets:")
-    for n_modes, (cal_path, data_path) in results.items():
-        Log.info(f"  N={n_modes}: calibration={cal_path.name}, dataset={data_path.name}")

@@ -52,6 +52,8 @@ class CalibrationReport:
     final_fidelity: float
     best_fidelity: float
     epochs_trained: int
+    random_starts: int
+    repaired_crosstalk: int
     target_reached: bool
     training_time_sec: float
 
@@ -101,12 +103,6 @@ def generate_and_calibrate(
         output_dir = pathlib.Path(output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
 
-    # Create subdirectories
-    cal_dir = output_dir / "synthetic_calibrations" / f"{arch.upper()}{n_modes}"
-    data_dir = output_dir / "synthetic_datasets" / f"{arch.upper()}{n_modes}"
-    cal_dir.mkdir(parents=True, exist_ok=True)
-    data_dir.mkdir(parents=True, exist_ok=True)
-
     print(f"{'='*60}")
     print(f"Generating synthetic data for N={n_modes} modes ({arch.upper()})")
     print(f"{'='*60}")
@@ -122,7 +118,9 @@ def generate_and_calibrate(
         dtype=dtype,
         arch=arch,
         seed=seed,
+        folder=output_dir,
     )
+    cal_dir = cal_path.parent
 
     # Step 2: Load dataset using DataLoader - get device ONCE and use it everywhere
     print(f"\nLoading dataset from: {dataset_path}")
@@ -208,6 +206,8 @@ def generate_and_calibrate(
         final_fidelity=final_fid,
         best_fidelity=pipeline.best_overall_fidelity,
         epochs_trained=final_epoch,
+        random_starts=pipeline.n_starts,
+        repaired_crosstalk=pipeline.n_repairs,
         target_reached=target_reached,
         training_time_sec=training_time,
         calibration_path=str(cal_path),

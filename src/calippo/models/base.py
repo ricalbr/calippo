@@ -23,7 +23,7 @@ from functools import lru_cache
 import torch
 
 from calippo.models.decomposition import _COMPLEX_OF, ClementsDecompositionMixin
-from calippo.tools import get_device
+from calippo.tools import get_device, save_pickle
 from calippo.train_logger import Log
 
 
@@ -137,13 +137,18 @@ class Mesh(ClementsDecompositionMixin, torch.nn.Module, ABC):
         self.register_buffer("xtalk_sign", xtalk_sign, persistent=False)
         self.register_buffer("static_phases_mask", xtalk_sign.diagonal() != 0)
         self.register_buffer("xtalk_mask", xtalk_sign != 0)
+        # A heater as far from one arm as from the other gives no net heat: small differences decide the sign, not the
+        # layout. Positions of these coefficients in the flattened matrix
+        ideal_xtalk = self.compute_crosstalk_matrix(self.n_modes, dtype=self.dtype) * self.xtalk_mask
+        sign_free = (self.xtalk_mask & (ideal_xtalk == 0)).flatten().nonzero().squeeze(1)
+        self.register_buffer("xtalk_sign_free", sign_free, persistent=False)
         self._build_lookup_tables()
 
         if calibration_file is not None:
             static_phases, xtalk, nl_factor, sigma = self.read_calibration(calibration_file)
         else:
             static_phases, nl_factor = torch.zeros(2, self.n_phases, dtype=self.dtype).unbind()
-            xtalk = self.compute_crosstalk_matrix(self.n_modes, dtype=self.dtype) * self.xtalk_mask
+            xtalk = ideal_xtalk
             sigma = torch.full((self.n_phases // 2,), torch.pi / 4, dtype=self.dtype)
         self.static_phases = torch.nn.Parameter(static_phases.clone())
         self.xtalk = torch.nn.Parameter(xtalk)
@@ -571,12 +576,9 @@ class Mesh(ClementsDecompositionMixin, torch.nn.Module, ABC):
         target_diff = torch.remainder((phases_used - static_phases).T, 2 * torch.pi)
         I2_eff = self.minimize_currents(target_diff, xtalk).T
 
-        # Closed-form inversion of the non-linear relation assuming nl_factor > 0
+        # Closed-form inversion of I2_eff = I2 * (1 + nl_factor * I2), for factors of any sign and also zero
         nl_factor = self.nl_factor[self.static_phases_mask].to(dtype)
-        if self.non_linear and (nl_factor > 1e-10).all():  # avoid division by small nl_factors
-            I2 = (-1 + torch.sqrt(1 + 4 * nl_factor * I2_eff)) / (2 * nl_factor)
-        else:
-            I2 = I2_eff
+        I2 = 2 * I2_eff / (1 + torch.sqrt((1 + 4 * nl_factor * I2_eff).clamp_min(0)))
 
         # Inherit the dtype directly from phases
         I = torch.zeros_like(phases)
@@ -639,11 +641,7 @@ class Mesh(ClementsDecompositionMixin, torch.nn.Module, ABC):
             "sigma": param("sigma").numpy(),
         }
 
-        path = pathlib.Path(path)
-        path.parent.mkdir(parents=True, exist_ok=True)
-        with open(path, "wb") as f:
-            pickle.dump(calibration, f, protocol=pickle.HIGHEST_PROTOCOL)
-
+        path = save_pickle(path, calibration)
         Log.info(f"Calibration exported to {path}.")
         return path
 

@@ -71,14 +71,10 @@ class TestGenerateRandomCalibration:
         )
         sp, xt, nl, sigma = generate_random_calibration(model, xtalk_ampl=0.06, decay_factor=0.2, noise=0.05)
 
-        # Check signs match where mask is true
-        xtalk_sign = model.xtalk_sign.to(dtype)
-        masked_xt = xt * model.xtalk_mask.to(dtype)
-        masked_sign = xtalk_sign * model.xtalk_mask.to(dtype)
-
-        # Element-wise product should be positive (same sign) where both non-zero
-        product = masked_xt * masked_sign
-        assert (product[model.xtalk_mask.bool()] >= -1e-6).all(), "Xtalk signs don't match expected pattern"
+        signed = (xt * model.xtalk_sign).view(-1)
+        assert (signed[model.xtalk_sign_free] < 0).any()  # these depend on the errors of the chip
+        signed[model.xtalk_sign_free] = 0
+        assert (signed >= 0).all(), "Xtalk signs don't match expected pattern"
 
 
 class TestPlausibleChip:
@@ -96,7 +92,8 @@ class TestPlausibleChip:
     def test_crosstalk(self, arch_cls, n_modes):
         model, _, xtalk, _, _ = self._chip(arch_cls, n_modes)
         assert (xtalk[~model.xtalk_mask] == 0).all()
-        assert (xtalk * model.xtalk_sign >= 0).all()
+        wrong = (xtalk * model.xtalk_sign < 0).flatten().nonzero()
+        assert torch.isin(wrong, model.xtalk_sign_free).all()
         ideal = model.compute_crosstalk_matrix(n_modes)
         error = (xtalk / ideal - 1).abs()
         near, far = ideal.abs() > 0.5 * ideal.max(), (ideal != 0) & (ideal.abs() < 0.05 * ideal.max())
@@ -302,6 +299,19 @@ class TestGenerateSyntheticDataset:
         with open(data_path, "rb") as f:
             data = pickle.load(f)
         assert data["u_the"].shape[0] == 500
+
+    def test_folder(self, tmp_path, temp_data_dir):
+        """Same files as in the default folder, which is not touched."""
+        default = generate_synthetic_dataset(6, seed=1)
+        before = [path.stat().st_mtime_ns for path in default]
+        for path, path_default in zip(generate_synthetic_dataset(6, seed=1, folder=str(tmp_path)), default):
+            assert path.relative_to(tmp_path) == path_default.relative_to(temp_data_dir)
+            with open(path, "rb") as f, open(path_default, "rb") as f_default:
+                new, expected = pickle.load(f), pickle.load(f_default)
+            assert new.keys() == expected.keys()
+            for key, value in new.items():
+                assert torch.equal(torch.as_tensor(value), torch.as_tensor(expected[key])), key
+        assert [path.stat().st_mtime_ns for path in default] == before
 
 
 class TestSyntheticDatasetIntegration:

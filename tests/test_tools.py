@@ -1,6 +1,7 @@
 """Tests for tools.py - Utility functions for UPP calibration."""
 
 import math
+import pickle
 
 import pytest
 import torch
@@ -8,6 +9,7 @@ import numpy as np
 
 from calippo.tools import (
     get_device,
+    save_pickle,
     sinkhorn,
     amplitude_fidelity,
     fidelity,
@@ -60,6 +62,15 @@ class TestGetDevice:
 # ============================================================
 # Tests for sinkhorn
 # ============================================================
+
+class TestSavePickle:
+    def test_creates_the_folder_and_overwrites(self, tmp_path):
+        path = tmp_path / "new" / "folder" / "data.pkl"
+        for data in ({"a": torch.arange(3)}, {"b": 1}):
+            assert save_pickle(str(path), data) == path
+            with open(path, "rb") as f:
+                assert repr(pickle.load(f)) == repr(data)
+
 
 class TestSinkhorn:
     """Tests for sinkhorn normalization."""

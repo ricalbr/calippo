@@ -39,7 +39,7 @@ import torch
 
 from calippo.dataloader import DataLoader
 from calippo.models.base import Mesh
-from calippo.tools import amplitude_fidelity
+from calippo.tools import amplitude_fidelity, save_pickle
 from calippo.train_logger import Log, TrainMetrics
 
 
@@ -79,12 +79,6 @@ class TrainingConfig:
     )
     escape_lr_reduction: float = 0.5
     max_escape_attempts: int = 20
-    min_lr_escape_limit: int = 3  # stop after this many in a row at min_lr
-
-    # Periodic cross-talk repair, until the beam splitters are free. More frequent in the first epochs
-    xt_check_interval: int = 75
-    xt_early_epoch_threshold: int = 1000
-    xt_early_check_divisor: int = 9
 
     # Test fidelity that frees each group of parameters
     curriculum_xtalk_fidelity: float = 0.99
@@ -128,11 +122,13 @@ def read_checkpoint(path: str | pathlib.Path) -> dict:
 
 
 def apply_constraints(model: Mesh) -> None:
-    """Give cross-talk and non-linear factors their known signs, in place."""
+    """Give the cross-talk the signs that the layout fixes, in place. The non-linear factors have none: they are positive
+    for heaters that get more resistive when hot, as in gold, and negative on the chromium chips made in Vienna."""
     with torch.no_grad():
+        flat, free = model.xtalk.view(-1), model.xtalk_sign_free
+        kept = flat[free]
         model.xtalk.abs_().mul_(model.xtalk_sign)
-        if model.non_linear:  # for a linear model nl_factor is identically zero
-            model.nl_factor.abs_()
+        flat[free] = kept
 
 
 def state_dict_to_cpu(model: Mesh) -> dict[str, torch.Tensor]:
@@ -336,6 +332,7 @@ class TrainingPipeline:
         self.config = config
         self.best_overall_fidelity = -1.0
         self.best_weights: dict[str, torch.Tensor] | None = None
+        self.n_starts = self.n_repairs = 0  # random starts made, and cross-talk coefficients reset
         self.loss_history: dict[str, list] = {"epoch": [], "loss": []}
         self.eval_history: dict[str, list] = {
             "epoch": [],
@@ -382,7 +379,7 @@ class TrainingPipeline:
         start_patience = max(config.finetune_patience, config.escape_patience * (model.n_modes / 16) ** 2)
         good_fidelity = 1 - (1 - config.restart_fidelity) * max(1, model.n_modes / 20)
 
-        best_loss, stuck, restarts, attempts, attempts_at_min_lr = math.inf, 0, 0, 0, 0
+        best_loss, stuck, restarts, attempts = math.inf, 0, 0, 0
         epoch, fid_test, start_time = first_epoch - 1, -1.0, time.perf_counter()
         for epoch in range(first_epoch, config.max_epochs):
             loss = trainer.train_one_epoch(batches)
@@ -390,19 +387,6 @@ class TrainingPipeline:
                 best_loss, stuck = loss, 0
             else:
                 stuck += 1
-
-            sigma_frozen = not (
-                model.unbalanced_beam_splitters and model.sigma.requires_grad
-            )
-            if trainer.structure is None and sigma_frozen and config.xt_check_interval:
-                early = epoch <= config.xt_early_epoch_threshold
-                interval = config.xt_check_interval // (
-                    config.xt_early_check_divisor if early else 1
-                )
-                n_ill = repair_crosstalk(model) if epoch % interval == 0 else 0
-                if n_ill > model.n_modes // 2 and interval == config.xt_check_interval:
-                    Log.xt_fix("periodic", n_ill)
-                    stuck = 0
 
             if epoch and epoch % config.check_interval == 0:
                 few = slice(
@@ -477,6 +461,7 @@ class TrainingPipeline:
                 break
             elif not exhausted and (n_ill := repair_crosstalk(model)):
                 attempts += 1
+                self.n_repairs += n_ill
                 Log.xt_fix(f"escape {attempts}/{config.max_escape_attempts}", n_ill)
                 trainer.init_optimizer(restart_lr)
             elif can_restart and (
@@ -486,20 +471,14 @@ class TrainingPipeline:
                 self._start()
                 restart_lr, best_loss, attempts = trainer.lr, math.inf, 0
                 restarts += 1
+            elif trainer.lr * config.escape_lr_reduction < config.min_lr:
+                Log.info("Stopping: no progress at the smallest learning rate")
+                break
             else:
                 attempts += 1
-                scale = max(config.escape_lr_reduction, config.min_lr / trainer.lr)
                 for group in trainer.optimizer.param_groups:
-                    group["lr"] *= scale
+                    group["lr"] *= config.escape_lr_reduction
                 Log.info(f"LR reduced to {trainer.lr:.2e} (no anomalies, fine-tuning)")
-                attempts_at_min_lr = (
-                    attempts_at_min_lr + 1 if trainer.lr <= 1.01 * config.min_lr else 0
-                )
-                if attempts_at_min_lr >= config.min_lr_escape_limit:
-                    Log.info(
-                        f"Stopping: no progress in {attempts_at_min_lr} attempts at the smallest learning rate"
-                    )
-                    break
 
         if self.best_weights is not None:
             model.load_state_dict(self.best_weights)
@@ -515,6 +494,7 @@ class TrainingPipeline:
 
     def _start(self) -> None:
         """New random phases, with the two-parameter cross-talk."""
+        self.n_starts += 1
         reinitialize_model_parameters(self.trainer.model, self.config.current_2pi)
         self.trainer.start_structured()
         self.trainer.init_optimizer(self.config.initial_lr)
@@ -595,18 +575,18 @@ class TrainingPipeline:
             "optimizer_state": self.trainer.optimizer.state_dict(),
             "best_fidelity": self.best_overall_fidelity,
             "best_weights": self.best_weights,
+            "n_starts": self.n_starts,
+            "n_repairs": self.n_repairs,
             "loss_history": self.loss_history,
             "eval_history": self.eval_history,
             "config": asdict(self.config),
         }
         folder = pathlib.Path(self.config.checkpoint_dir)
-        folder.mkdir(parents=True, exist_ok=True)
         prefix = f"checkpoint_{model.architecture.lower()}{model.n_modes}modes"
         path = folder / (
             f"{prefix}_best.pkl" if is_best else f"{prefix}_epoch_{epoch}.pkl"
         )
-        with open(path, "wb") as f:
-            pickle.dump(checkpoint, f, protocol=pickle.HIGHEST_PROTOCOL)
+        save_pickle(path, checkpoint)
         Log.checkpoint(str(path))
 
         if not is_best and self.config.checkpoint_keep_last > 0:
@@ -640,6 +620,7 @@ class TrainingPipeline:
 
         self.best_overall_fidelity = checkpoint["best_fidelity"]
         self.best_weights = checkpoint["best_weights"]
+        self.n_starts, self.n_repairs = checkpoint.get("n_starts", 1), checkpoint.get("n_repairs", 0)
         self.loss_history = checkpoint["loss_history"]
         self.eval_history = checkpoint["eval_history"]
         return checkpoint["epoch"]
@@ -712,6 +693,8 @@ class TrainingPipeline:
             "xtalk_nonzero_elements": int(model.xtalk_mask.sum()),
             **asdict(self.config),
             "epochs_trained": history["epoch"][-1],
+            "random_starts": self.n_starts,
+            "repaired_crosstalk": self.n_repairs,
             "best_test_fidelity": self.best_overall_fidelity,
             "final_train_fidelity": history["fid_train"][-1],
             "final_test_fidelity": history["fid_test"][-1],
