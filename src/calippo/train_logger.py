@@ -136,7 +136,6 @@ class Log:
     """Professional, colorful logging for training pipeline."""
 
     # Global verbosity flags
-    VERBOSE_LBFGS = False
     COLOR_ENABLED = True  # Can be disabled globally
 
     # Epoch Line (main training output)
@@ -187,8 +186,8 @@ class Log:
         n_ill : int
             Number of anomalous elements reset.
         """
-        kind_str = _color(kind, _C.BOLD) if _C.enabled() else kind
-        n_str = _color(str(n_ill), _C.SOFT_RED) if _C.enabled() else str(n_ill)
+        kind_str = _color(kind, _C.BOLD)
+        n_str = _color(str(n_ill), _C.SOFT_RED)
         print(f"  {_tag_with_pad(TAG_XT)} {kind_str:>12} → {n_str} anomalous elements reset")
 
     @staticmethod
@@ -202,63 +201,9 @@ class Log:
         threshold : float
             Test fidelity threshold that triggered the unfreeze.
         """
-        comp_str = _color(component, _C.WHITE) if _C.enabled() else component
-        thresh_str = _color(f"{threshold:.3f}", _C.WHITE) if _C.enabled() else f"{threshold:.3f}"
+        comp_str = _color(component, _C.WHITE)
+        thresh_str = _color(f"{threshold:.3f}", _C.WHITE)
         print(f"  {_tag_with_pad(TAG_CURR)} unfreezing {comp_str} (test fidelity > {thresh_str})")
-
-    @staticmethod
-    def lbfgs_phase(phase: int, total_phases: int, trigger: float) -> None:
-        """L-BFGS phase start.
-
-        Parameters
-        ----------
-        phase : int
-            Current phase number.
-        total_phases : int
-            Total number of phases.
-        trigger : float
-            Fidelity threshold that triggered this phase.
-        """
-        print(f"  {_tag_with_pad(TAG_LBFGS)} phase {phase}/{total_phases} triggered at fidelity ≥ {trigger:.3f}")
-
-    @staticmethod
-    def lbfgs_iter(iter_num: int, train_fid: float, test_fid: float, loss: float) -> None:
-        """L-BFGS iteration (verbose only).
-
-        Parameters
-        ----------
-        iter_num : int
-            Iteration number.
-        train_fid : float
-            Training fidelity.
-        test_fid : float
-            Test fidelity.
-        loss : float
-            Loss value.
-        """
-        if Log.VERBOSE_LBFGS:
-            iter_str = _color(f"{iter_num:3d}", _C.BOLD) if _C.enabled() else f"{iter_num:3d}"
-            train_str = _color(f"{train_fid:.6f}", _C.GREEN) if _C.enabled() else f"{train_fid:.6f}"
-            test_str = _color(f"{test_fid:.6f}", _C.GREEN) if _C.enabled() else f"{test_fid:.6f}"
-            loss_str = _color(f"{loss:.2e}", _C.DIM) if _C.enabled() else f"{loss:.2e}"
-            print(
-                f"    {_tag_with_pad(TAG_LBFGS)} iter {iter_str}: train={train_str}  test={test_str}  loss={loss_str}"
-            )
-
-    @staticmethod
-    def lbfgs_done(loss: float, test_fid: float) -> None:
-        """L-BFGS phase completion.
-
-        Parameters
-        ----------
-        loss : float
-            Final loss value.
-        test_fid : float
-            Final test fidelity.
-        """
-        loss_str = _color(f"{loss:.2e}", _C.DIM) if _C.enabled() else f"{loss:.2e}"
-        test_str = _color(f"{test_fid:.5f}", _C.GREEN) if _C.enabled() else f"{test_fid:.5f}"
-        print(f"  {_tag_with_pad(TAG_LBFGS)} done → loss={loss_str}  test={test_str}")
 
     @staticmethod
     def target_reached(target: float, epoch: int, test_fid: float) -> None:
@@ -273,76 +218,15 @@ class Log:
         test_fid : float
             Actual test fidelity achieved.
         """
-        target_str = _color(f"{target:.4f}", _C.BOLD) if _C.enabled() else f"{target:.4f}"
-        epoch_str = _color(str(epoch), _C.BOLD) if _C.enabled() else str(epoch)
-        test_str = _color(f"{test_fid:.5f}", _C.GREEN) if _C.enabled() else f"{test_fid:.5f}"
+        target_str = _color(f"{target:.4f}", _C.BOLD)
+        epoch_str = _color(str(epoch), _C.BOLD)
+        test_str = _color(f"{test_fid:.5f}", _C.GREEN)
         print(f"  {_tag_with_pad(TAG_TARGET)} fidelity {target_str} reached at epoch {epoch_str} (test={test_str})")
-
-    @staticmethod
-    def start(current: int, total: int) -> None:
-        """Multi-start begin.
-
-        Parameters
-        ----------
-        current : int
-            Current start number.
-        total : int
-            Total number of starts.
-        """
-        curr_str = _color(str(current), _C.BOLD) if _C.enabled() else str(current)
-        total_str = _color(str(total), _C.BOLD) if _C.enabled() else str(total)
-        print(f"\n  {_tag_with_pad(TAG_INFO)} Start {curr_str}/{total_str}")
-
-    @staticmethod
-    def start_complete(start_idx: int, best_fid: float) -> None:
-        """Multi-start completion.
-
-        Parameters
-        ----------
-        start_idx : int
-            Start index.
-        best_fid : float
-            Best test fidelity achieved.
-        """
-        idx_str = _color(str(start_idx), _C.BOLD) if _C.enabled() else str(start_idx)
-        fid_str = _color(f"{best_fid:.5f}", _C.GREEN) if _C.enabled() else f"{best_fid:.5f}"
-        print(f"  {_tag_with_pad(TAG_OK)} Start {idx_str} complete — best test fidelity: {fid_str}")
-
-    @staticmethod
-    def escape(attempt: int, max_attempts: int) -> None:
-        """Escape attempt from stagnation.
-
-        Parameters
-        ----------
-        attempt : int
-            Current attempt number.
-        max_attempts : int
-            Maximum allowed attempts.
-        """
-        att_str = _color(f"{attempt}/{max_attempts}", _C.RED) if _C.enabled() else f"{attempt}/{max_attempts}"
-        print(f"  {_tag_with_pad(TAG_ESCAPE)} stagnation — attempt {att_str}")
 
     @staticmethod
     def max_escapes() -> None:
         """Max escapes reached."""
         print(f"  {_tag_with_pad(TAG_ESCAPE)} max attempts reached — ending start")
-
-    @staticmethod
-    def no_anomalies() -> None:
-        """No anomalies found during escape."""
-        print(f"  {_tag_with_pad(TAG_ESCAPE)} no anomalies found — ending start")
-
-    @staticmethod
-    def best_update(fid: float) -> None:
-        """New best fidelity achieved.
-
-        Parameters
-        ----------
-        fid : float
-            New best fidelity value.
-        """
-        fid_str = _color(f"{fid:.6f}", _C.GREEN) if _C.enabled() else f"{fid:.6f}"
-        print(f"  {_tag_with_pad(TAG_OK)} new best fidelity: {fid_str}")
 
     @staticmethod
     def checkpoint(path: str) -> None:
@@ -357,7 +241,7 @@ class Log:
         import pathlib
 
         name = pathlib.Path(path).name
-        name_str = _color(name, _C.BLUE) if _C.enabled() else name
+        name_str = _color(name, _C.BLUE)
         print(f"  {_tag_with_pad(TAG_CKPT)} saved: {name_str}")
 
     @staticmethod
@@ -371,38 +255,8 @@ class Log:
         phase : int
             Phase number from checkpoint.
         """
-        epoch_str = _color(str(epoch), _C.BOLD) if _C.enabled() else str(epoch)
+        epoch_str = _color(str(epoch), _C.BOLD)
         print(f"  {_tag_with_pad(TAG_INFO)} resumed from epoch {epoch_str} (phase {phase})")
-
-    @staticmethod
-    def lr_found(lr: float) -> None:
-        """LR finder result.
-
-        Parameters
-        ----------
-        lr : float
-            Optimal learning rate found.
-        """
-        lr_str = f"{lr:.3e}"
-        print(f"  {_tag_with_pad(TAG_INFO)} Learning rate : {lr_str}")
-
-    @staticmethod
-    def lr_change(old_lr: float, new_lr: float, reason: str = "") -> None:
-        """LR scheduler change.
-
-        Parameters
-        ----------
-        old_lr : float
-            Previous learning rate.
-        new_lr : float
-            New learning rate.
-        reason : str, optional
-            Reason for the change.
-        """
-        old_str = f"{old_lr:.2e}"
-        new_str = f"{new_lr:.2e}"
-        reason_str = f" ({reason})" if reason else ""
-        print(f"\n  {_tag_with_pad(TAG_INFO)} {old_str} → {new_str}{reason_str}\n")
 
     # Initialization Info
 
@@ -588,7 +442,7 @@ class Log:
     def begin_training() -> None:
         """Print training start header."""
         # Match epoch line length: 80 chars total, prefix is 26 chars
-        begin_str = _color("Begin Training", _C.BOLD) if _C.enabled() else "Begin Training"
+        begin_str = _color("Begin Training", _C.BOLD)
         print(f"\n  {_tag_with_pad(TAG_INFO)} {begin_str}")
 
     @staticmethod
@@ -603,23 +457,8 @@ class Log:
         import pathlib
 
         name = pathlib.Path(path).name
-        name_str = _color(name, _C.BLUE) if _C.enabled() else name
+        name_str = _color(name, _C.BLUE)
         print(f"  {_tag_with_pad(TAG_CKPT)} calibration exported: {name_str}")
-
-    @staticmethod
-    def cal_loaded(path: str) -> None:
-        """Calibration loaded.
-
-        Parameters
-        ----------
-        path : str
-            Path to the loaded calibration file.
-        """
-        import pathlib
-
-        name = pathlib.Path(path).name
-        name_str = _color(name, _C.BLUE) if _C.enabled() else name
-        print(f"  {_tag_with_pad(TAG_CKPT)} calibration loaded: {name_str}")
 
     @staticmethod
     def info(msg: str) -> None:

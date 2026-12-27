@@ -50,12 +50,6 @@ class MZIOp:
     phi: torch.Tensor
     sigma: torch.Tensor = torch.tensor(torch.pi / 4)
 
-    def __iter__(self):
-        return iter((self.m, self.n, self.theta, self.phi, self.sigma))
-
-    def __repr__(self):
-        return f"MZI {self.index}"
-
 
 class ClementsDecompositionMixin:
     """Mixin providing 2x2 MZI matrix primitives and batched analytical Clements
@@ -68,7 +62,13 @@ class ClementsDecompositionMixin:
         phi: torch.Tensor,
         sigma: torch.Tensor,
     ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
-        """Compute the four non-trivial complex entries ``(t00, t01, t10, t11)`` of a 2x2 MZI block.
+        """Compute the four non-trivial complex entries ``(t00, t01, t10, t11)`` of a 2x2 MZI block::
+
+            t00 = exp(iφ) * (exp(iθ)cos²(σ) - sin²(σ))     t01 = i * exp(iθ/2) * cos(θ/2) * sin(2σ)
+            t10 = i * exp(i(φ + θ/2)) * cos(θ/2) * sin(2σ)  t11 = cos²(σ) - exp(iθ)sin²(σ)
+
+        See "Mitigating linear optics imperfections via port allocation and compilation",
+        https://arxiv.org/html/2103.03183v1
 
         Parameters
         ----------
@@ -101,104 +101,6 @@ class ClementsDecompositionMixin:
         t10 = e_iphi * t01
         t11 = c2 - e_itheta * s2
         return t00, t01, t10, t11
-
-    @staticmethod
-    def mzi_matrix(
-        m: int,
-        n: int,
-        theta: torch.Tensor,
-        phi: torch.Tensor,
-        sigma: torch.Tensor,
-        N: int,
-    ) -> torch.Tensor:
-        """Build a batch ``(B,)`` of ``N x N`` MZI unitary matrices.
-
-        The non-trivial 2x2 block at column/row indices ``(m, n)`` is defined by::
-
-            T[m,m] = exp(iφ) * (exp(iθ)cos²(σ) - sin²(σ))
-            T[m,n] = i * exp(iθ/2) * cos(θ/2) * sin(2σ)
-            T[n,m] = i * exp(i(φ + θ/2)) * cos(θ/2) * sin(2σ)
-            T[n,n] = cos²(σ) - exp(iθ)sin²(σ)
-
-        Parameters
-        ----------
-        m : int
-            Index of the first affected mode.
-        n : int
-            Index of the second affected mode (typically ``n = m + 1``).
-        theta : torch.Tensor, shape ``(B,)``
-            Internal phase angles.
-        phi : torch.Tensor, shape ``(B,)``
-            External phase angles.
-        sigma : torch.Tensor
-            Beam splitter angle.
-        N : int
-            Matrix size.
-
-        Returns
-        -------
-        torch.Tensor, shape ``(B, N, N)``
-            Batch of MZI unitary matrices.
-
-        Sources
-        -------
-        "Mitigating linear optics imperfections via port allocation and compilation"
-        https://arxiv.org/html/2103.03183v1
-        """
-        B = theta.shape[0]
-        dtype = _COMPLEX_OF[theta.dtype]
-        t00, t01, t10, t11 = ClementsDecompositionMixin._mzi_2x2(theta, phi, sigma)
-
-        T = torch.zeros((B, N, N), dtype=dtype, device=theta.device)
-        T.diagonal(dim1=-2, dim2=-1).fill_(1.0)
-        T[:, m, m] = t00
-        T[:, m, n] = t01
-        T[:, n, m] = t10
-        T[:, n, n] = t11
-        return T
-
-    @staticmethod
-    def mzi_matrix_dag(
-        m: int,
-        n: int,
-        theta: torch.Tensor,
-        phi: torch.Tensor,
-        sigma: torch.Tensor,
-        N: int,
-    ) -> torch.Tensor:
-        """Compute the conjugate transpose of an MZI matrix batch.
-
-        Parameters
-        ----------
-        m : int
-            Index of the first affected mode.
-        n : int
-            Index of the second affected mode (``n = m + 1``).
-        theta : torch.Tensor, shape ``(B,)``
-            Internal phase angles.
-        phi : torch.Tensor, shape ``(B,)``
-            External phase angles.
-        sigma : torch.Tensor
-            Beam splitter angle.
-        N : int
-            Matrix size.
-
-        Returns
-        -------
-        torch.Tensor, shape ``(B, N, N)``
-            Conjugate transpose ``T(m, n, θ, φ, σ)^†``.
-        """
-        B = theta.shape[0]
-        dtype = _COMPLEX_OF[theta.dtype]
-        t00, t01, t10, t11 = ClementsDecompositionMixin._mzi_2x2(theta, phi, sigma)
-
-        T_dag = torch.zeros((B, N, N), dtype=dtype, device=theta.device)
-        T_dag.diagonal(dim1=-2, dim2=-1).fill_(1.0)
-        T_dag[:, m, m] = t00.conj()
-        T_dag[:, m, n] = t10.conj()
-        T_dag[:, n, m] = t01.conj()
-        T_dag[:, n, n] = t11.conj()
-        return T_dag
 
     @staticmethod
     def _phases_null_right(
@@ -470,13 +372,13 @@ class ClementsDecompositionMixin:
 
         return W, sorted(right_ops, key=lambda x: x.index)
 
-    def _clements_phases_from_U(
+    def phases_from_U(
         self,
         U_target: torch.Tensor,
         target_infidelity: float = 1e-6,
         verbose: bool = False,
     ) -> torch.Tensor:
-        """Compute canonical Clements phases in ``[0, 2π)`` from a target unitary matrix.
+        """Decompose a target unitary matrix into the phases of a Clements mesh, in ``[0, 2π)``.
 
         Parameters
         ----------
@@ -493,7 +395,18 @@ class ClementsDecompositionMixin:
         torch.Tensor
             Tensor of phases in ``[0, 2π)`` matching the Clements mesh configuration.
             Shape ``(n_phases,)`` or ``(B, n_phases)``.
+
+        Raises
+        ------
+        ValueError
+            If the last two dimensions of ``U_target`` do not match ``(n_modes, n_modes)``.
         """
+        if U_target.shape[-2:] != (self.n_modes, self.n_modes):
+            raise ValueError(
+                f"Dimension mismatch: expected last two dimensions to be ({self.n_modes}, {self.n_modes}), "
+                f"found {U_target.shape[-2:]}."
+            )
+
         is_2d = U_target.ndim == 2
         if is_2d:
             U_target = U_target.unsqueeze(0)

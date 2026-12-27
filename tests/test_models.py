@@ -4,6 +4,7 @@ import pytest
 import torch
 
 from calippo.models import Bell, Clements
+from calippo.models.base import Propagation
 from calippo.tools import get_haar_unitary, make_real_border, fidelity, amplitude_fidelity
 
 
@@ -343,3 +344,90 @@ class TestModelEquivalence:
         U2 = model2(currents)
 
         assert torch.allclose(U1, U2, atol=1e-6)
+
+
+class TestPropagation:
+    """Propagation has a hand-written backward pass: check it against finite differences."""
+
+    @pytest.mark.parametrize("arch", [Bell, Clements])
+    @pytest.mark.parametrize("n_modes", [4, 6])
+    def test_gradients(self, arch, n_modes):
+        torch.manual_seed(0)
+        model = arch(n_modes, unbalanced_beam_splitters=True, dtype=torch.float64, device="cpu", verbose=False)
+        phases = (6 * torch.rand(2, model.n_phases, dtype=torch.float64)).requires_grad_()
+        sigma = (torch.pi / 4 + 0.1 * torch.randn_like(model.sigma)).detach().requires_grad_()
+
+        def power(phases, sigma):
+            model._parameters["sigma"] = sigma
+            return model._propagate(phases).abs() ** 2
+
+        assert torch.autograd.gradcheck(power, (phases, sigma))
+
+    @pytest.mark.parametrize("arch", [Bell, Clements])
+    def test_same_light_without_gradients(self, arch):
+        model = arch(6, dtype=torch.float64, device="cpu", verbose=False)
+        currents = 10 * torch.rand(3, model.n_phases, dtype=torch.float64)
+        with torch.no_grad():
+            expected = model(currents)
+        assert torch.equal(model(currents), expected)
+
+
+class TestCrosstalkMatrix:
+    """The cross-talk matrix comes from the heat on the waveguides, for any number of modes."""
+
+    @pytest.mark.parametrize("n_modes", [2, 4, 6, 8, 12])
+    @pytest.mark.parametrize("arch", [Bell, Clements])
+    def test_light_paths_are_exact(self, arch, n_modes):
+        """Random phases on every waveguide of every layer give the same light as the phases that they add up to."""
+        model = arch(n_modes, unbalanced_beam_splitters=True, dtype=torch.float64, device="cpu", verbose=False)
+        with torch.no_grad():
+            model.sigma.add_(0.1 * torch.randn_like(model.sigma))
+            upper, lower = model.light_paths(n_modes)[2]
+            layers = torch.arange(upper.shape[1])
+            errors = 2 * torch.pi * torch.rand(len(layers), n_modes, dtype=torch.float64)
+            if arch is Clements and n_modes > 2:
+                errors[2] = 0  # only the phase shifters that are not used could heat this layer
+            light = Propagation.apply(errors.unsqueeze(2), model._mixing_layers()).permute(1, 0, 2)
+            phases = (errors[layers, upper] - errors[layers, lower]).sum(1)
+            torch.testing.assert_close(model._propagate(phases.unsqueeze(0)).abs(), light.abs())
+        assert (phases[~model.static_phases_mask] == 0).all()
+
+    @pytest.mark.parametrize("n_modes", [2, 4, 6, 12, 24])
+    @pytest.mark.parametrize("arch", [Bell, Clements])
+    def test_signs_and_layout(self, arch, n_modes, dtype):
+        xtalk, sign = arch.compute_crosstalk_matrix(n_modes, dtype=dtype), arch._xtalk_sign(n_modes, dtype)
+        assert xtalk.dtype == dtype
+        assert (xtalk[sign == 0] == 0).all()
+        assert (xtalk * sign >= 0).all()
+        assert (xtalk.diagonal()[sign.diagonal() != 0] > 0).all()
+
+    def test_defaults_agree_with_the_measured_chips(self):
+        """Mean coefficients of the two 6 mode chromium chips."""
+        clements = Clements.compute_crosstalk_matrix(6)[:3, :3]  # phase shifters on waveguides 0, 2 and 4
+        measured = {(0, 0): 0.0741, (0, 1): -0.0104, (1, 0): 0.0030, (0, 2): -0.0022, (2, 0): 0.0011}
+        for entry, value in measured.items():
+            assert clements[entry].item() == pytest.approx(value, rel=0.25)
+        bell = Bell.compute_crosstalk_matrix(6)[5:10, 5:10]  # second column
+        measured = {(0, 0): 0.0890, (4, 4): 0.0739, (1, 2): 0.0139, (1, 3): 0.0003, (0, 4): -0.0154, (4, 0): 0.0013}
+        for entry, value in measured.items():
+            assert bell[entry].item() == pytest.approx(value, rel=0.25, abs=0.001)
+
+    @pytest.mark.parametrize("arch", [Bell, Clements])
+    def test_currents_stay_low_in_large_meshes(self, arch, dtype):
+        """The heat adds up along the light path, but no phase needs much more than the current of a 2pi shift."""
+        model = arch(32, dtype=dtype, device="cpu", verbose=False)
+        currents = model.currents_from_phases(2 * torch.pi * torch.rand(4, model.n_phases, dtype=dtype))
+        assert currents.max() < 1.2 * (2 * torch.pi / (0.093 * (1 - 0.22))) ** 0.5
+
+    @pytest.mark.parametrize("arch", [Bell, Clements])
+    def test_custom_values(self, arch):
+        default = arch.compute_crosstalk_matrix(8)
+        torch.testing.assert_close(arch.compute_crosstalk_matrix(8, xtalk_ampl=0.186), 2 * default)
+        steep = arch.compute_crosstalk_matrix(8, falloff=3.0)
+        far = default.abs() < 0.1 * default.max()
+        assert steep[far].abs().sum() < 0.5 * default[far].abs().sum()
+        scatter = torch.ones(56, 8, dtype=torch.float64)
+        scatter[40] = 1.5  # one phase shifter with a higher resistance: only its column changes
+        ratio = arch.compute_crosstalk_matrix(8, scatter=scatter).abs().sum(0) / default.abs().sum(0)
+        assert ratio[40].item() == pytest.approx(1.5)
+        assert ratio[[39, 41]].tolist() == pytest.approx([1, 1])

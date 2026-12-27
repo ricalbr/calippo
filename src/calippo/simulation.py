@@ -24,6 +24,7 @@ import math
 import pathlib
 import pickle
 import time
+from typing import Any
 
 import torch
 
@@ -35,81 +36,83 @@ from calippo.train_logger import Log
 
 def generate_random_calibration(
     model: Mesh,
-    xtalk_ampl: float = 0.06,
-    decay_factor: float = 0.20,
-    static_phases_ampl: float = 2 * torch.pi,
+    xtalk_ampl: float = 0.093,
+    decay_factor: float = 0.22,
+    falloff: float = 1.0,
+    static_phases_std: float = torch.pi / 4,
     noise: float = 0.05,
-    **kwargs,
+    nl_ampl: float = 0.05,
 ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
-    """Generate a physical random calibration for simulation purposes.
+    """Random calibration of a plausible chip: every parameter comes from what causes it in the fabrication.
 
-    Uses the architecture-specific ``compute_crosstalk_matrix`` method to generate
-    a physically plausible cross-talk matrix, then adds random static phases,
-    non-linear factors, and beam splitter angles with optional noise.
+    The amplitudes are those measured on four real chips.
+
+    - **Static phases**: each waveguide has a random phase error in each layer. A phase of the mesh is the difference
+      between two arms, summed over the layers where its light travels (``Mesh.light_paths``). So the phases that depend
+      on one layer are concentrated around 0, and the external ones of Clements, which add up many, are almost uniform.
+    - **Cross-talk**: the heat of each phase shifter changes with its resistance, equal for all the waveguides, and with
+      the position of each waveguide. The errors are on the heat, not on the coefficients, so the small coefficients
+      between distant waveguides have a larger relative error.
+    - **Non-linear factors**: the resistance grows with the temperature. This depends on the metal: positive, and almost
+      equal for all the phase shifters of a chip.
+    - **Splitting angles**: between 45:55 and 55:45, similar in nearby beam splitters, because the writing conditions
+      drift slowly across the chip.
 
     Parameters
     ----------
     model : Mesh
         Photonic processor mesh instance defining geometry, device, and dtype.
     xtalk_ampl : float, optional
-        Self-heating current-squared to phase gain on the heater waveguide in rad/mA2.
-        Default is 0.06 (simulation.py default).
+        Phase per squared current on the heated waveguide in rad/mA2. Default is 0.093.
     decay_factor : float, optional
-        Geometric thermal decay factor per waveguide spacing in ``(0, 1)``.
-        Default is 0.20 (simulation.py default).
-    static_phases_ampl : float, optional
-        Amplitude for initial random static phase distribution in rad.
-        Default is ``2 * torch.pi``.
+        Fraction of that heat on the nearest waveguides, in ``(0, 1)``. Default is 0.22.
+    falloff : float, optional
+        Exponent of the decrease of the heat with the distance. Default is 1.
+    static_phases_std : float, optional
+        Standard deviation in rad of the static phase between two waveguides, in one layer. Default is ``pi / 4``.
     noise : float, optional
-        Maximum relative noise fraction applied to each non-zero element of the
-        cross-talk matrix (uniformly in ``[-noise, +noise]``). Default is 0.05.
-    **kwargs
-        Architecture-specific parameters passed to ``compute_crosstalk_matrix``
-        (e.g., ``col_decay`` for Clements).
+        Largest relative error of the resistance of each phase shifter, of its heat on each waveguide, and of its
+        non-linear factor (uniform in ``[-noise, +noise]``). Default is 0.05.
+    nl_ampl : float, optional
+        Relative increase of the resistance at the current that shifts the heated waveguide by 2pi. About 0 for chromium
+        and 0.5 for gold. Default is 0.05.
 
     Returns
     -------
     tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]
         - static_phases (rad)
         - xtalk matrix (rad/mA2)
-        - non_linear factor (rad/mA4)
+        - non_linear factor (1/mA2)
         - MZI splitting ratio angle (rad)
     """
-    device = model.device
-    dtype = model.dtype
-    P = model.n_phases
+    N, P = model.n_modes, model.n_phases
+    like: dict[str, Any] = {"device": model.device, "dtype": model.dtype}
 
-    static_phases = (torch.rand(P, device=device, dtype=dtype) * static_phases_ampl) % (2 * torch.pi)
+    def spread(*shape: int) -> torch.Tensor:
+        return 1 + noise * (2 * torch.rand(*shape, **like) - 1)
 
-    # Use architecture-specific cross-talk matrix computation
-    xtalk = model.compute_crosstalk_matrix(
-        n_modes=model.n_modes,
-        xtalk_ampl=xtalk_ampl,
-        decay=decay_factor,
-        dtype=dtype,
-        device=device,
-        **kwargs,
-    )
+    upper, lower = model.light_paths(N)[2].to(model.device)
+    layers = torch.arange(upper.shape[1], device=model.device)
+    errors = static_phases_std / math.sqrt(2) * torch.randn(len(layers), N, **like)
+    static_phases = torch.remainder((errors[layers, upper] - errors[layers, lower]).sum(1), 2 * torch.pi)
 
-    # Add relative noise up to `noise` fraction of each element
-    if noise > 0.0:
-        rel_noise = (2.0 * torch.rand_like(xtalk) - 1.0) * noise
-        xtalk = xtalk * (1.0 + rel_noise)
+    scatter = spread(P, 1) * spread(P, N)
+    xtalk = model.compute_crosstalk_matrix(N, xtalk_ampl, decay_factor, falloff, scatter, **like)
+    # The model fixes the signs. Where the heat on the two arms is almost the same, the errors could change them
+    xtalk = (xtalk * model.xtalk_sign).clamp_(min=0) * model.xtalk_sign
 
-    # Apply mask to ensure sparsity pattern matches architecture
-    xtalk = xtalk * model.xtalk_mask.to(dtype)
-
-    # Generate non-linear factor
+    nl_factor = torch.zeros(P, **like)
     if model.non_linear:
-        nl_factor = torch.full((P,), (xtalk_ampl * noise) / (2 * torch.pi), dtype=dtype, device=device)
-    else:
-        nl_factor = torch.zeros(P, dtype=dtype, device=device)
+        nl_factor = nl_ampl * xtalk_ampl / (2 * torch.pi) * spread(P) * model.static_phases_mask
 
-    # Generate MZI splitting ratio angle
-    sigma = torch.pi / 4 * torch.ones(P // 2, dtype=dtype, device=device)
-
+    sigma = torch.full((P // 2,), torch.pi / 4, **like)
     if model.unbalanced_beam_splitters:
-        sigma += 0.0125 * torch.pi * (torch.rand(P // 2, device=device, dtype=dtype) - 0.5)
+        # Random numbers averaged over a quarter of the chip, then made uniform between 45:55 and 55:45
+        column, mode = torch.arange(N, device=model.device).unsqueeze(1), torch.arange(N - 1, device=model.device)
+        position = ((column + mode) % 2 == 0).nonzero().to(model.dtype) / N
+        weights = torch.exp(-0.5 * (torch.cdist(position, position) / 0.25) ** 2)
+        region = weights @ torch.randn(P // 2, **like) / weights.norm(dim=1)
+        sigma += math.asin(0.1) / 2 * torch.erf(region / math.sqrt(2))
 
     return static_phases, xtalk, nl_factor, sigma
 
@@ -140,8 +143,9 @@ def generate_synthetic_dataset(
     n_modes: int,
     num_samples: int | None = None,
     samples_per_param: float = 1.25,
-    xtalk_ampl: float = 0.06,
-    decay_factor: float = 0.2,
+    xtalk_ampl: float = 0.093,
+    decay_factor: float = 0.22,
+    falloff: float = 1.0,
     noise: float = 0.05,
     dtype: torch.dtype = torch.float32,
     arch: str = "bell",
@@ -162,11 +166,13 @@ def generate_synthetic_dataset(
         Multiplier for number of free parameters to determine sample count.
         Default is 1.25 (mid-range of 1-1.5x).
     xtalk_ampl : float, optional
-        Cross-talk amplitude parameter. Default is 0.06.
+        Phase per squared current on the heated waveguide in rad/mA2. Default is 0.093.
     decay_factor : float, optional
-        Thermal decay factor. Default is 0.2.
+        Fraction of the heat on the nearest waveguides. Default is 0.22.
+    falloff : float, optional
+        Exponent of the decrease of the heat with the distance. Default is 1.
     noise : float, optional
-        Noise fraction. Default is 0.05.
+        Largest relative error of the cross-talk and non-linear factors. Default is 0.05.
     dtype : torch.dtype, optional
         Data type for tensors. Default is torch.float32.
     arch : str, optional
@@ -199,14 +205,16 @@ def generate_synthetic_dataset(
         dtype=dtype,
         verbose=False,
     )
+    # A phase shifter heats both arms. As in the lab, the largest current gives a 2pi difference between them
+    self_gain = xtalk_ampl * (1 - decay_factor)
+    current_ampl = math.sqrt(2 * torch.pi / self_gain)
+
     # Re-initialize ideal processor with simple diagonal cross-talk (no off-diagonal crosstalk)
     device = gt_processor.device
     with torch.no_grad():
-        ideal_xtalk = torch.eye(ideal_processor.n_phases, dtype=dtype, device=device) * xtalk_ampl
+        ideal_xtalk = torch.eye(ideal_processor.n_phases, dtype=dtype, device=device) * self_gain
         ideal_xtalk = ideal_xtalk * ideal_processor.xtalk_mask.to(dtype)
         ideal_processor.xtalk.copy_(ideal_xtalk)
-        ideal_processor.M = ideal_processor._compute_mixing_layer()
-    current_ampl = math.sqrt(2 * torch.pi / xtalk_ampl)
 
     # Dataset size
     total_params = gt_processor.training_parameters
@@ -229,7 +237,7 @@ def generate_synthetic_dataset(
         gt_processor,
         xtalk_ampl=xtalk_ampl,
         decay_factor=decay_factor,
-        static_phases_ampl=2 * torch.pi,
+        falloff=falloff,
         noise=noise,
     )
     cal_path = cal_dir / "calibration.pkl"

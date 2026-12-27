@@ -24,12 +24,9 @@ from __future__ import annotations
 
 import pathlib
 import pickle
-from typing import TYPE_CHECKING, Iterator, Optional
+from typing import Iterator
 
 import torch
-
-if TYPE_CHECKING:
-    from calippo.models.base import Mesh
 
 from calippo.tools import (
     amplitude_fidelity,
@@ -89,80 +86,38 @@ class DataLoader:
             raise ValueError("dataset must not be empty")
         if not 0 < train_ratio < 1:
             raise ValueError("train_ratio must be in (0, 1)")
+        if batch_size is not None and batch_size < 0:
+            raise ValueError("batch_size must be positive")
+        if batch_size is None and n_params is None:
+            raise ValueError("n_params required for auto batch size (batch_size=None)")
 
         self.device = get_device(device) if device else currents.device
-        self.currents = currents.to(self.device)
-        self.targets = targets.to(self.device)
-        self.targets_th = targets_th.to(self.device)
-        self.train_ratio = train_ratio
         self.shuffle = shuffle
-        self.n_params = n_params
-        self.preprocess = preprocess
+        currents, targets = currents.to(self.device), targets.to(self.device)
+        n_train = int(len(currents) * train_ratio)
 
-        # Split into train/test
-        self._split_data()
-
-        # Resolve batch size
-        self.batch_size = self._resolve_batch_size(batch_size, n_params)
-
-        # Create iterators
-        self._train_iter = self._MinibatchIterator(
-            self.train_currents, self.train_targets, self.batch_size, self.shuffle, self.device, infinite=True
-        )
-        self._test_iter = self._MinibatchIterator(
-            self.test_currents, self.test_targets, self.batch_size, False, self.device, infinite=False
-        )
-
-    def _split_data(self):
-        """Split data into train and test sets."""
-        total_samples = len(self.currents)
-        n_train = int(total_samples * self.train_ratio)
-
-        if self.preprocess:
-            # Synthetic data: preprocess targets with sinkhorn to match theoretical unitary
-            u_th, *_ = make_real_border(self.targets_th)
-            processed_targets = torch.sqrt(sinkhorn(self.targets)[0]).abs()
-            baseline = amplitude_fidelity(u_th.abs(), processed_targets).mean().item()
+        if preprocess:
+            # Measured power -> amplitudes of the closest doubly stochastic matrix
+            targets = torch.sqrt(sinkhorn(targets)[0]).abs()
+            u_th, *_ = make_real_border(targets_th.to(self.device))
+            baseline = amplitude_fidelity(u_th.abs(), targets).mean().item()
         else:
-            # Real experimental data or pre-processed: use targets directly
-            u_th = self.targets_th
-            processed_targets = self.targets.abs()
-            baseline = None  # No theoretical baseline available
+            targets = targets.abs()
+            baseline = None
             Log.info("Skipping Sinkhorn preprocessing (preprocess=False)")
+        Log.data_loaded(len(currents), n_train, len(currents) - n_train, baseline)
 
-        Log.data_loaded(total_samples, n_train, total_samples - n_train, baseline)
+        self.train_currents, self.test_currents = currents[:n_train], currents[n_train:]
+        self.train_targets, self.test_targets = targets[:n_train], targets[n_train:]
 
-        self.train_currents = self.currents[:n_train]
-        self.train_targets = processed_targets[:n_train]
-        self.test_currents = self.currents[n_train:]
-        self.test_targets = processed_targets[n_train:]
-
-    def _resolve_batch_size(
-        self,
-        batch_size: int | None,
-        n_params: int | None,
-        min_batch: int = 256,
-        max_batch: int = 2048,
-        target_updates_per_epoch: int = 30,
-        reference_params: int = 200,
-        reference_batch: int = 1000,
-    ) -> int:
-        """Resolve batch size from config value."""
-        train_samples = len(self.train_currents)
-        if batch_size is None:
-            if n_params is None:
-                raise ValueError("n_params required for auto batch size (batch_size=None)")
-            param_scale = (n_params / reference_params) ** 0.5  # sqrt scaling
-            batch_by_params = int(reference_batch * param_scale)
-            batch_by_dataset = max(train_samples // target_updates_per_epoch, min_batch)
-            batch = max(batch_by_params, batch_by_dataset)
-            return min(max(batch, min_batch), max_batch)
-        elif batch_size == 0:
-            return train_samples
+        if batch_size is None:  # grows with the square root of the number of parameters
+            self.batch_size = min(max(int(1000 * (n_params / 200) ** 0.5), n_train // 30, 256), 2048)
         else:
-            if batch_size <= 0:
-                raise ValueError("batch_size must be positive")
-            return min(batch_size, train_samples)
+            self.batch_size = min(batch_size or n_train, n_train)
+
+        self._train_iter = self._MinibatchIterator(
+            self.train_currents, self.train_targets, self.batch_size, shuffle, infinite=True
+        )
 
     @classmethod
     def from_file(
@@ -204,19 +159,11 @@ class DataLoader:
         Log.info(f"Loading external experimental data from {data_filepath}...")
         with open(data_filepath, "rb") as f:
             data = pickle.load(f)
-            u_the = data["u_the"]
-            u_exp = data["u_exp"]
-            currents = data["currents"]
-
-        # Move to device
-        u_the = u_the.to(device)
-        u_exp = u_exp.to(device)
-        currents = currents.to(device)
 
         return cls(
-            currents=currents,
-            targets=u_exp,
-            targets_th=u_the,
+            currents=data["currents"],
+            targets=data["u_exp"],
+            targets_th=data["u_the"],
             train_ratio=train_ratio,
             batch_size=batch_size,
             n_params=n_params,
@@ -232,16 +179,10 @@ class DataLoader:
 
     @property
     def test(self) -> Iterator[tuple[torch.Tensor, torch.Tensor]]:
-        """Iterator over test minibatches (single pass, no shuffle)."""
-        return self._test_iter
-
-    def train_loader(self) -> Iterator[tuple[torch.Tensor, torch.Tensor]]:
-        """Alias for train property."""
-        return self.train
-
-    def test_loader(self) -> Iterator[tuple[torch.Tensor, torch.Tensor]]:
-        """Alias for test property."""
-        return self.test
+        """New iterator over the test minibatches (single pass, no shuffle)."""
+        return self._MinibatchIterator(
+            self.test_currents, self.test_targets, self.batch_size, shuffle=False, infinite=False
+        )
 
     def get_full_train(self) -> tuple[torch.Tensor, torch.Tensor]:
         """Get full training set as single batch."""
@@ -265,31 +206,19 @@ class DataLoader:
         """Internal minibatch iterator (infinite for training, single-pass for test)."""
 
         def __init__(
-            self,
-            currents: torch.Tensor,
-            targets: torch.Tensor,
-            batch_size: int,
-            shuffle: bool,
-            device: torch.device,
-            infinite: bool = True,
+            self, currents: torch.Tensor, targets: torch.Tensor, batch_size: int, shuffle: bool, infinite: bool
         ):
-            if batch_size <= 0:
-                raise ValueError("batch_size must be positive")
             self.currents = currents
             self.targets = targets
             self.batch_size = batch_size
             self.shuffle = shuffle
-            self.device = device
             self.infinite = infinite
             self.n_samples = len(currents)
-            self.position = 0
             self._start_epoch()
 
         def _start_epoch(self):
-            if self.shuffle:
-                self.indices = torch.randperm(self.n_samples, device=self.device)
-            else:
-                self.indices = torch.arange(self.n_samples, device=self.device)
+            order = torch.randperm if self.shuffle else torch.arange
+            self.indices = order(self.n_samples, device=self.currents.device)
             self.position = 0
 
         def __iter__(self):
@@ -309,60 +238,3 @@ class DataLoader:
 
         def __len__(self):
             return (self.n_samples + self.batch_size - 1) // self.batch_size
-
-
-if __name__ == "__main__":
-    from calippo.models import Bell
-    from calippo.tools import get_device
-    from calippo.simulation import generate_synthetic_dataset
-
-    device = get_device()
-
-    # Generate test data
-    cal_path, data_path = generate_synthetic_dataset(
-        n_modes=6,
-        num_samples=1000,
-        xtalk_ampl=0.06,
-        decay_factor=0.2,
-        noise=0.05,
-        dtype=torch.float32,
-        arch="bell",
-        seed=42,
-    )
-
-    # Test DataLoader.from_file with auto batch size
-    processor = Bell(n_modes=6, non_linear=True, unbalanced_beam_splitters=True, dtype=torch.float32, device=device)
-    loader = DataLoader.from_file(data_path, train_ratio=0.8, n_params=processor.training_parameters, device=device)
-    print(f"Loader: {loader}")
-    print(f"Train samples: {len(loader.train_currents)}")
-    print(f"Test samples: {len(loader.test_currents)}")
-    print(f"Batch size: {loader.batch_size}")
-    print(f"Batches per epoch: {len(loader)}")
-
-    # Test iteration
-    for i, (currents, targets) in enumerate(loader.train):
-        print(f"Train batch {i}: currents={currents.shape}, targets={targets.shape}")
-        if i >= 2:
-            break
-
-    # Test test iteration
-    for i, (currents, targets) in enumerate(loader.test):
-        print(f"Test batch {i}: currents={currents.shape}, targets={targets.shape}")
-        if i >= 1:
-            break
-
-    # Test full batch access
-    train_full = loader.get_full_train()
-    test_full = loader.get_full_test()
-    print(f"Full train: {train_full[0].shape}, {train_full[1].shape}")
-    print(f"Full test: {test_full[0].shape}, {test_full[1].shape}")
-
-    # Test explicit batch size
-    loader2 = DataLoader.from_file(data_path, train_ratio=0.8, batch_size=256, device=device)
-    print(f"\nExplicit batch_size=256: {loader2}")
-
-    # Test full batch (batch_size=0)
-    loader3 = DataLoader.from_file(data_path, train_ratio=0.8, batch_size=0, device=device)
-    print(f"Full batch (batch_size=0): {loader3}")
-
-    print("\nDataLoader test passed!")

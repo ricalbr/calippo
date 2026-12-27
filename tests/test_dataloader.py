@@ -253,9 +253,10 @@ class TestDataLoaderDataIntegrity:
         # First batch should differ (shuffled)
         assert not torch.allclose(epoch1[0], epoch2[0])
 
-        # Test data should be consistent (use test_loader to get fresh iterators)
-        test1 = list(loader.test_loader())
-        test2 = list(loader.test_loader())
+        # Test data should be consistent (each access gives a fresh iterator)
+        test1 = list(loader.test)
+        test2 = list(loader.test)
+        assert len(test1) == len(test2) > 0
         for (c1, _), (c2, _) in zip(test1, test2):
             assert torch.allclose(c1, c2)
 

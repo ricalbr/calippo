@@ -104,7 +104,7 @@ config = TrainingConfig(
 loader = DataLoader.from_file(
     data_filepath='data/synthetic_datasets/BELL6/dataset.pkl',
     train_ratio=config.train_ratio,
-    model=processor,
+    n_params=processor.training_parameters,
     device=device,
 )
 

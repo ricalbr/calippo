@@ -80,6 +80,56 @@ class TestGenerateRandomCalibration:
         assert (product[model.xtalk_mask.bool()] >= -1e-6).all(), "Xtalk signs don't match expected pattern"
 
 
+class TestPlausibleChip:
+    """The random calibrations look like the measured chips."""
+
+    @staticmethod
+    def _chip(arch_cls, n_modes, **kwargs):
+        model = arch_cls(
+            n_modes, non_linear=True, unbalanced_beam_splitters=True, dtype=torch.float64, device="cpu", verbose=False
+        )
+        return model, *generate_random_calibration(model, **kwargs)
+
+    @pytest.mark.parametrize("n_modes", [6, 24])
+    @pytest.mark.parametrize("arch_cls", [Bell, Clements])
+    def test_crosstalk(self, arch_cls, n_modes):
+        model, _, xtalk, _, _ = self._chip(arch_cls, n_modes)
+        assert (xtalk[~model.xtalk_mask] == 0).all()
+        assert (xtalk * model.xtalk_sign >= 0).all()
+        ideal = model.compute_crosstalk_matrix(n_modes)
+        error = (xtalk / ideal - 1).abs()
+        near, far = ideal.abs() > 0.5 * ideal.max(), (ideal != 0) & (ideal.abs() < 0.05 * ideal.max())
+        assert 0.01 < error[near].mean() < 0.06
+        assert error[far].mean() > 2 * error[near].mean()  # differences of two almost equal amounts of heat
+
+    @pytest.mark.parametrize("arch_cls", [Bell, Clements])
+    def test_no_noise_gives_the_ideal_matrix(self, arch_cls):
+        model, _, xtalk, _, _ = self._chip(arch_cls, 6, noise=0.0, xtalk_ampl=0.05, decay_factor=0.3, falloff=2.0)
+        torch.testing.assert_close(xtalk, model.compute_crosstalk_matrix(6, 0.05, 0.3, 2.0))
+
+    @pytest.mark.parametrize("arch_cls", [Bell, Clements])
+    def test_non_linear_factors(self, arch_cls):
+        model, _, _, nl_factor, _ = self._chip(arch_cls, 12, nl_ampl=0.5)
+        used = nl_factor[model.static_phases_mask]
+        assert (nl_factor[~model.static_phases_mask] == 0).all()
+        assert (used > 0).all()
+        assert (used * 2 * torch.pi / 0.093).mean().item() == pytest.approx(0.5, rel=0.05)
+
+    def test_beam_splitters_change_in_regions(self):
+        _, _, _, _, sigma = self._chip(Bell, 24)
+        ratio = torch.cos(sigma) ** 2
+        assert 0.45 <= ratio.min() < 0.49 and 0.51 < ratio.max() <= 0.55
+        next_to = (ratio[1:] - ratio[:-1]).abs().median()  # consecutive beam splitters are in the same column
+        assert next_to < 0.3 * (ratio[torch.randperm(len(ratio))] - ratio).abs().median()
+
+    def test_static_phases_add_up_along_the_light_path(self):
+        model, phases, _, _, _ = self._chip(Clements, 24)
+        internal, external = phases.chunk(2)
+        external = external[model.static_phases_mask.chunk(2)[1]]
+        concentration = [torch.polar(torch.ones_like(p), p).mean().abs().item() for p in (internal, external)]
+        assert concentration[0] > 0.6 and concentration[1] < 0.2  # 1: all equal, 0: uniform
+
+
 class TestGenerateRandomCurrents:
     """Tests for generate_random_currents function."""
 

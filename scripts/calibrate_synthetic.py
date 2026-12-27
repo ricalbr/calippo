@@ -17,7 +17,7 @@ from typing import Any
 import torch
 
 from calippo.simulation import generate_synthetic_dataset
-from calippo.calibration import TrainingConfig, TrainingHyperparams, CheckpointConfig, ReproConfig, Trainer, TrainingPipeline
+from calippo.calibration import TrainingConfig, Trainer, TrainingPipeline
 from calippo.dataloader import DataLoader
 from calippo.models import Bell, Clements
 from calippo.tools import get_device
@@ -65,8 +65,6 @@ class CalibrationReport:
     # Training history (summarized)
     final_train_fidelity: float | None = None
     final_lr: float | None = None
-    n_escape_attempts: int = 0
-    n_xtalk_fixes: int = 0
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -88,8 +86,8 @@ def generate_and_calibrate(
     target_fidelity: float = 0.9999,
     num_samples: int | None = None,
     samples_per_param: float = 1.25,
-    xtalk_ampl: float = 0.06,
-    decay: float = 0.2,
+    xtalk_ampl: float = 0.093,
+    decay: float = 0.22,
     noise: float = 0.05,
     dtype: torch.dtype = torch.float32,
     seed: int = 42,
@@ -140,18 +138,14 @@ def generate_and_calibrate(
     )
 
     cfg = TrainingConfig(
-        hyperparams=TrainingHyperparams(
-            target_fidelity=target_fidelity,
-            max_epochs=max_epochs,
-            check_interval=check_interval,
-        ),
-        checkpoint=CheckpointConfig(
-            checkpoint_interval=checkpoint_interval,
-            checkpoint_dir=str(cal_dir),
-            min_checkpoint_epoch=0,
-            min_checkpoint_fidelity=0.0,
-        ),
-        repro=ReproConfig(seed=seed),
+        target_fidelity=target_fidelity,
+        max_epochs=max_epochs,
+        check_interval=check_interval,
+        checkpoint_interval=checkpoint_interval,
+        checkpoint_dir=str(cal_dir),
+        min_checkpoint_epoch=0,
+        min_checkpoint_fidelity=0.0,
+        seed=seed,
     )
 
     loader = DataLoader.from_file(
@@ -221,10 +215,8 @@ def generate_and_calibrate(
         calibrated_path=str(calibrated_path),
         plot_path=str(plot_path),
         report_path="",  # Will be set after saving
-        final_train_fidelity=pipeline._last_fid_train if hasattr(pipeline, '_last_fid_train') else None,
-        final_lr=pipeline.trainer.optimizer.param_groups[0]['lr'] if pipeline.trainer.optimizer else None,
-        n_escape_attempts=len(pipeline.xtalk_history.get("epoch", [])),
-        n_xtalk_fixes=sum(pipeline.xtalk_history.get("n_ill", [])),
+        final_train_fidelity=pipeline.eval_history["fid_train"][-1],
+        final_lr=trainer.lr,
     )
 
     # Save report

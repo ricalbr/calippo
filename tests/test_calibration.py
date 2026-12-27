@@ -1,30 +1,24 @@
 """Tests for calibration.py - TrainingPipeline, Trainer, and config classes."""
 
-import math
+import pickle
+import types
+from unittest.mock import patch
 
 import pytest
 import torch
 
 from calippo.calibration import (
     TrainingConfig,
-    TrainingHyperparams,
-    CheckpointConfig,
-    EscapeConfig,
-    CurriculumConfig,
-    OverfitConfig,
-    LRFinderConfig,
-    ScalingConfig,
-    ReproConfig,
     apply_constraints,
     state_dict_to_cpu,
-    lr_finder,
-    estimate_lr_batch_references,
     reinitialize_model_parameters,
-    CrosstalkManager,
+    repair_crosstalk,
     Trainer,
     TrainingPipeline,
 )
+from calippo.dataloader import DataLoader
 from calippo.models import Bell, Clements
+from calippo.simulation import generate_random_calibration
 
 
 # ============================================================
@@ -52,148 +46,62 @@ def clements_model(device: torch.device, dtype: torch.dtype):
 
 
 @pytest.fixture
-def training_config(device: torch.device):
+def training_config():
     return TrainingConfig(
-        hyperparams=TrainingHyperparams(
-            max_epochs=50,
-            check_interval=5,
-            target_fidelity=0.99,
-            initial_lr=1e-3,
-            min_lr=1e-4,
-            lr_scheduler_patience=5,
-            verbose=False,
-            device=device,
-        ),
-        checkpoint=CheckpointConfig(
-            checkpoint_interval=25,
-            checkpoint_dir="test_checkpoints/",
-            min_checkpoint_epoch=10,
-            min_checkpoint_fidelity=0.9,
-            checkpoint_keep_last=2,
-        ),
-        escape=EscapeConfig(
-            escape_patience=5,
-            max_escape_attempts=2,
-            xt_check_interval=10,
-            xt_early_epoch_threshold=10,
-            xt_early_check_divisor=1,
-        ),
-        curriculum=CurriculumConfig(
-            curriculum_nl_fidelity=0.95,
-            curriculum_sigma_fidelity=0.9,
-        ),
-        overfit=OverfitConfig(
-            overfit_patience=2,
-            overfit_tol=1e-4,
-        ),
-        lr_finder=LRFinderConfig(
-            lr_finder_skip_params=100,
-            lr_finder_small_batch_params=50,
-            lr_finder_large_batch=32,
-            lr_finder_small_batch=64,
-            lr_finder_large_steps=3,
-            lr_finder_small_steps=5,
-        ),
-        scaling=ScalingConfig(
-            n_modes=6,
-            lr_ref_n_modes=6,
-            lr_ref_params=200,
-            lr_ref_batch=640,
-            lr_ref_base=1.48e-3,
-            batch_ref_params=178,
-            batch_ref_size=1000,
-        ),
-        repro=ReproConfig(
-            seed=42,
-            batch_size=32,
-            accumulation_steps=1,
-        ),
+        max_epochs=50,
+        check_interval=5,
+        target_fidelity=0.99,
+        initial_lr=1e-3,
+        min_lr=1e-4,
+        checkpoint_interval=25,
+        checkpoint_dir="test_checkpoints/",
+        min_checkpoint_epoch=10,
+        min_checkpoint_fidelity=0.9,
+        checkpoint_keep_last=2,
+        escape_patience=5,
+        max_escape_attempts=2,
+        xt_check_interval=10,
+        xt_early_epoch_threshold=10,
+        xt_early_check_divisor=1,
+        curriculum_nl_fidelity=0.95,
+        curriculum_sigma_fidelity=0.9,
+        overfit_patience=2,
+        overfit_tol=1e-4,
     )
 
 
 # ============================================================
-# Tests for Config Classes
+# Tests for the configuration
 # ============================================================
 
-class TestConfigClasses:
-    """Tests for configuration dataclasses."""
+class TestTrainingConfig:
+    def test_defaults(self):
+        config = TrainingConfig()
+        assert config.train_ratio == 0.8
+        assert config.current_2pi == 10.0
+        assert config.target_fidelity == 0.99999
+        assert config.max_epochs == 500_000
+        assert config.check_interval == 25
+        assert config.checkpoint_interval == 300
+        assert config.checkpoint_dir == "checkpoints/"
+        assert config.min_checkpoint_epoch == 200
+        assert config.min_checkpoint_fidelity == 0.95
+        assert config.checkpoint_keep_last == 5
+        assert config.escape_patience == 100
+        assert config.max_escape_attempts == 20
+        assert config.min_loss_rel_delta == 0.01
+        assert config.curriculum_nl_fidelity == 0.99
+        assert config.curriculum_sigma_fidelity == 0.98
+        assert config.overfit_patience == 5
+        assert config.overfit_tol == 1e-6
+        assert config.seed == 42
+        assert config.accumulation_steps == 1
 
-    def test_training_hyperparams_defaults(self):
-        hp = TrainingHyperparams()
-        assert hp.train_ratio == 0.8
-        assert hp.current_2pi == 10.0
-        assert hp.target_fidelity == 0.99999
-        assert hp.max_epochs == 500_000
-        assert hp.check_interval == 25
-
-    def test_checkpoint_config_defaults(self):
-        cp = CheckpointConfig()
-        assert cp.checkpoint_interval == 300
-        assert cp.checkpoint_dir == "checkpoints/"
-        assert cp.min_checkpoint_epoch == 200
-        assert cp.min_checkpoint_fidelity == 0.95
-        assert cp.checkpoint_keep_last == 5
-
-    def test_escape_config_defaults(self):
-        ec = EscapeConfig()
-        assert ec.escape_patience == 100
-        assert ec.max_escape_attempts == 20
-        assert ec.min_loss_rel_delta == 0.01
-
-    def test_curriculum_config_defaults(self):
-        cc = CurriculumConfig()
-        assert cc.curriculum_nl_fidelity == 0.99
-        assert cc.curriculum_sigma_fidelity == 0.98
-
-    def test_overfit_config_defaults(self):
-        oc = OverfitConfig()
-        assert oc.overfit_patience == 5
-        assert oc.overfit_tol == 1e-6
-
-    def test_lr_finder_config_defaults(self):
-        lfc = LRFinderConfig()
-        assert lfc.lr_finder_skip_params == 5000
-        assert lfc.lr_finder_max_lr == 1.0
-
-    def test_scaling_config_defaults(self):
-        sc = ScalingConfig()
-        assert sc.lr_ref_n_modes == 6
-        assert sc.lr_ref_params == 200
-        assert sc.lr_ref_base == 1.48e-3
-
-    def test_repro_config_defaults(self):
-        rc = ReproConfig()
-        assert rc.seed == 42
-        assert rc.accumulation_steps == 1
-
-
-class TestTrainingConfigFlatAccess:
-    """Tests for TrainingConfig backward-compatible flat attribute access."""
-
-    def test_flat_getattr(self, training_config: TrainingConfig):
-        assert training_config.max_epochs == 50
-        assert training_config.check_interval == 5
-        assert training_config.target_fidelity == 0.99
-        assert training_config.initial_lr == 1e-3
-        assert training_config.min_lr == 1e-4
-        assert training_config.escape_patience == 5
-        assert training_config.max_escape_attempts == 2
-
-    def test_flat_setattr(self, training_config: TrainingConfig):
-        training_config.max_epochs = 100
-        assert training_config.hyperparams.max_epochs == 100
-
-        training_config.escape_patience = 10
-        assert training_config.escape.escape_patience == 10
-
-    def test_invalid_attribute_raises(self, training_config: TrainingConfig):
+    def test_unknown_setting_raises(self):
+        with pytest.raises(TypeError):
+            TrainingConfig(nonexistent=1)
         with pytest.raises(AttributeError):
-            _ = training_config.nonexistent_attr
-
-    def test_setattr_subconfig_direct(self, training_config: TrainingConfig):
-        new_hp = TrainingHyperparams(max_epochs=200)
-        training_config.hyperparams = new_hp
-        assert training_config.hyperparams.max_epochs == 200
+            _ = TrainingConfig().nonexistent
 
 
 # ============================================================
@@ -266,91 +174,6 @@ class TestStateDictToCPU:
             assert tensor.is_leaf
 
 
-class TestLRFinder:
-    """Tests for lr_finder function."""
-
-    def test_lr_finder_returns_optimal_lr(self, bell_model, device: torch.device, dtype: torch.dtype):
-        optimizer = torch.optim.AdamW(bell_model.parameters(), lr=1e-7)
-        criterion = torch.nn.MSELoss()
-
-        # Small synthetic data
-        i_train = torch.rand(32, bell_model.n_phases, dtype=dtype, device=device) * 10
-        u_target_train = torch.rand(32, 6, 6, dtype=dtype, device=device)
-
-        opt_lr = lr_finder(
-            bell_model,
-            optimizer,
-            criterion,
-            i_train,
-            u_target_train,
-            init_lr=1e-7,
-            max_lr=1e-1,
-            steps=5,
-        )
-
-        assert isinstance(opt_lr, float)
-        assert opt_lr > 0
-        assert opt_lr <= 1.0
-
-    def test_lr_finder_restores_model_state(self, bell_model, device: torch.device, dtype: torch.dtype):
-        """Test that model state is restored after LR finder."""
-        optimizer = torch.optim.AdamW(bell_model.parameters(), lr=1e-7)
-        criterion = torch.nn.MSELoss()
-
-        # Save initial state
-        initial_state = {k: v.clone() for k, v in bell_model.state_dict().items()}
-
-        i_train = torch.rand(32, bell_model.n_phases, dtype=dtype, device=device) * 10
-        u_target_train = torch.rand(32, 6, 6, dtype=dtype, device=device)
-
-        lr_finder(bell_model, optimizer, criterion, i_train, u_target_train, steps=3)
-
-        # Check model state restored
-        for key, val in bell_model.state_dict().items():
-            assert torch.allclose(val, initial_state[key], atol=1e-6)
-
-    def test_lr_finder_restores_optimizer_state(self, bell_model, device: torch.device, dtype: torch.dtype):
-        """Test that optimizer state is restored after LR finder."""
-        optimizer = torch.optim.AdamW(bell_model.parameters(), lr=1e-7)
-        criterion = torch.nn.MSELoss()
-
-        initial_optim_state = optimizer.state_dict()
-
-        i_train = torch.rand(32, bell_model.n_phases, dtype=dtype, device=device) * 10
-        u_target_train = torch.rand(32, 6, 6, dtype=dtype, device=device)
-
-        lr_finder(bell_model, optimizer, criterion, i_train, u_target_train, steps=3)
-
-        # Check optimizer state restored (including momentum buffers)
-        final_optim_state = optimizer.state_dict()
-        assert final_optim_state["param_groups"][0]["lr"] == pytest.approx(initial_optim_state["param_groups"][0]["lr"])
-
-
-class TestEstimateLRBatchReferences:
-    """Tests for estimate_lr_batch_references function."""
-
-    def test_estimate_lr_batch_returns_valid(self, bell_model, device: torch.device, dtype: torch.dtype):
-        i_train = torch.rand(100, bell_model.n_phases, dtype=dtype, device=device) * 10
-        u_train = torch.rand(100, 6, 6, dtype=dtype, device=device)
-
-        lr_ref, batch_ref = estimate_lr_batch_references(bell_model, i_train, u_train, probe_steps=3)
-
-        assert isinstance(lr_ref, float)
-        assert lr_ref > 0
-        assert isinstance(batch_ref, int)
-        assert batch_ref > 0
-
-    def test_estimate_lr_batch_clamped(self, bell_model, device: torch.device, dtype: torch.dtype):
-        i_train = torch.rand(100, bell_model.n_phases, dtype=dtype, device=device) * 10
-        u_train = torch.rand(100, 6, 6, dtype=dtype, device=device)
-
-        lr_ref, batch_ref = estimate_lr_batch_references(bell_model, i_train, u_train, probe_steps=3)
-
-        # Check clamping
-        assert 1e-4 <= lr_ref <= 1e-1
-        assert 100 <= batch_ref <= 5000
-
-
 class TestReinitializeModelParameters:
     """Tests for reinitialize_model_parameters function."""
 
@@ -391,70 +214,40 @@ class TestReinitializeModelParameters:
         assert not bell_model.nl_factor.requires_grad
 
 
-class TestCrosstalkManager:
-    """Tests for CrosstalkManager class."""
-
-    def test_analyze_anomalies_no_bad(self, bell_model):
+class TestRepairCrosstalk:
+    @staticmethod
+    def _set_xtalk(model, *bad):
+        """Unit diagonal, zero elsewhere, and 10 in the ``bad`` entries."""
         with torch.no_grad():
-            bell_model.xtalk.fill_(0.0)
-            bell_model.xtalk.diagonal().fill_(1.0)
+            model.xtalk.zero_().fill_diagonal_(1.0).mul_(model.xtalk_mask)
+            for entry in bad:
+                model.xtalk[entry] = 10.0
 
-        bad_diag, bad_off, ref_diag = CrosstalkManager.analyze_anomalies(bell_model)
+    def test_good_matrix_is_not_touched(self, bell_model):
+        self._set_xtalk(bell_model)
+        before = {k: v.clone() for k, v in bell_model.state_dict().items()}
+        assert repair_crosstalk(bell_model) == 0
+        assert all(torch.equal(v, before[k]) for k, v in bell_model.state_dict().items())
 
-        assert bad_diag.sum() == 0
-        assert bad_off.sum() == 0
-        assert ref_diag > 0
+    def test_bad_diagonal_gets_the_reference_and_a_new_phase(self, bell_model):
+        self._set_xtalk(bell_model, (0, 0))
+        phases = bell_model.static_phases.detach().clone()
+        assert repair_crosstalk(bell_model) == 1
+        assert bell_model.xtalk[0, 0] == 1.0
+        changed = (bell_model.static_phases != phases).nonzero().flatten()
+        assert changed.tolist() == [0]
 
-    def test_analyze_anomalies_bad_diagonal(self, bell_model):
-        with torch.no_grad():
-            bell_model.xtalk.fill_(0.0)
-            bell_model.xtalk.diagonal().fill_(1.0)
-            # Make one diagonal element deviate
-            bell_model.xtalk[0, 0] = 10.0
+    def test_bad_offdiagonal_keeps_its_sign(self, bell_model):
+        i, j = next((i, j) for i, j in bell_model.xtalk_mask.nonzero().tolist() if i != j)
+        self._set_xtalk(bell_model, (i, j))
+        assert repair_crosstalk(bell_model) == 1
+        assert bell_model.xtalk[i, j].item() == pytest.approx(0.1 * bell_model.xtalk_sign[i, j].item())
 
-        bad_diag, _bad_off, ref_diag = CrosstalkManager.analyze_anomalies(bell_model)
-
-        assert bad_diag.sum() >= 1
-        assert ref_diag > 0
-
-    def test_analyze_anomalies_bad_offdiagonal(self, bell_model):
-        with torch.no_grad():
-            bell_model.xtalk.fill_(0.0)
-            bell_model.xtalk.diagonal().fill_(1.0)
-            # Make one off-diagonal element large (where mask allows)
-            mask_indices = bell_model.xtalk_mask.nonzero()
-            if len(mask_indices) > 1:
-                i, j = mask_indices[1]  # First off-diagonal
-                if i != j:
-                    bell_model.xtalk[i, j] = 10.0
-
-        _bad_diag, bad_off, ref_diag = CrosstalkManager.analyze_anomalies(bell_model)
-
-        assert bad_off.sum() >= 1
-        assert ref_diag > 0
-
-    def test_reset_anomalies_fixes_xtalk(self, bell_model):
-        with torch.no_grad():
-            bell_model.xtalk.fill_(0.0)
-            bell_model.xtalk.diagonal().fill_(1.0)
-            bell_model.xtalk[0, 0] = 10.0  # Bad diagonal
-            mask_indices = bell_model.xtalk_mask.nonzero()
-            if len(mask_indices) > 1:
-                i, j = mask_indices[1]
-                if i != j:
-                    bell_model.xtalk[i, j] = 10.0  # Bad off-diagonal
-
-        bad_diag, bad_off, ref_diag = CrosstalkManager.analyze_anomalies(bell_model)
-        n_before = int(bad_diag.sum() + bad_off.sum())
-
-        CrosstalkManager.reset_anomalies(bell_model, bad_diag, bad_off, ref_diag)
-
-        # Re-analyze
-        bad_diag2, bad_off2, _ = CrosstalkManager.analyze_anomalies(bell_model)
-        n_after = int(bad_diag2.sum() + bad_off2.sum())
-
-        assert n_after == 0
-        assert n_before > 0
+    def test_second_repair_finds_nothing(self, bell_model):
+        i, j = next((i, j) for i, j in bell_model.xtalk_mask.nonzero().tolist() if i != j)
+        self._set_xtalk(bell_model, (0, 0), (i, j))
+        assert repair_crosstalk(bell_model) == 2
+        assert repair_crosstalk(bell_model) == 0
 
 
 # ============================================================
@@ -469,15 +262,7 @@ class TestTrainer:
 
         assert trainer.model is bell_model
         assert trainer.config is training_config
-        assert trainer.optimizer is not None
-        assert trainer.scheduler is not None
-
-    def test_trainer_init_fixed_lr(self, bell_model, training_config: TrainingConfig):
-        trainer = Trainer(bell_model, training_config)
-        trainer.init_optimizer(lr=1e-3, use_fixed_lr=True)
-
-        assert trainer.optimizer is not None
-        assert trainer.scheduler is None
+        assert trainer.lr == training_config.initial_lr
 
     def test_train_one_epoch(self, bell_model, training_config: TrainingConfig, device: torch.device, dtype: torch.dtype):
         trainer = Trainer(bell_model, training_config)
@@ -550,9 +335,9 @@ class TestTrainingPipeline:
 
     def test_pipeline_run_short(self, bell_model, training_config: TrainingConfig, synthetic_loader, tmp_path):
         """Test pipeline runs for a few epochs."""
-        training_config.hyperparams.max_epochs = 10
-        training_config.hyperparams.check_interval = 5
-        training_config.checkpoint.checkpoint_interval = 100  # Don't checkpoint
+        training_config.max_epochs = 10
+        training_config.check_interval = 5
+        training_config.checkpoint_interval = 100  # Don't checkpoint
 
         trainer = Trainer(bell_model, training_config)
         pipeline = TrainingPipeline(trainer, training_config)
@@ -567,12 +352,12 @@ class TestTrainingPipeline:
 
     def test_pipeline_save_load_checkpoint(self, bell_model, training_config: TrainingConfig, synthetic_loader, tmp_path):
         """Test checkpoint save and load."""
-        training_config.hyperparams.max_epochs = 10
-        training_config.hyperparams.check_interval = 5
-        training_config.checkpoint.checkpoint_interval = 5
-        training_config.checkpoint.min_checkpoint_epoch = 0
-        training_config.checkpoint.min_checkpoint_fidelity = 0.0
-        training_config.checkpoint.checkpoint_dir = str(tmp_path / "checkpoints")
+        training_config.max_epochs = 10
+        training_config.check_interval = 5
+        training_config.checkpoint_interval = 5
+        training_config.min_checkpoint_epoch = 0
+        training_config.min_checkpoint_fidelity = 0.0
+        training_config.checkpoint_dir = str(tmp_path / "checkpoints")
 
         trainer = Trainer(bell_model, training_config)
         pipeline = TrainingPipeline(trainer, training_config)
@@ -595,14 +380,14 @@ class TestTrainingPipeline:
         assert pipeline2.best_overall_fidelity >= 0
 
     def test_pipeline_export_stats(self, bell_model, training_config: TrainingConfig, synthetic_loader, tmp_path):
-        training_config.hyperparams.max_epochs = 10
-        training_config.hyperparams.check_interval = 5
-        training_config.checkpoint.checkpoint_interval = 100
+        training_config.max_epochs = 10
+        training_config.check_interval = 5
+        training_config.checkpoint_interval = 100
         # Disable escape logic for this test
-        training_config.escape.escape_patience = 100
-        training_config.escape.max_escape_attempts = 100
+        training_config.escape_patience = 100
+        training_config.max_escape_attempts = 100
         # Set low target fidelity so it doesn't stop early
-        training_config.hyperparams.target_fidelity = 0.999
+        training_config.target_fidelity = 0.999
 
         trainer = Trainer(bell_model, training_config)
         pipeline = TrainingPipeline(trainer, training_config)
@@ -620,9 +405,9 @@ class TestTrainingPipeline:
         assert "best_test_fidelity" in stats
 
     def test_pipeline_plot_training_results(self, bell_model, training_config: TrainingConfig, synthetic_loader, tmp_path):
-        training_config.hyperparams.max_epochs = 10
-        training_config.hyperparams.check_interval = 5
-        training_config.checkpoint.checkpoint_interval = 100
+        training_config.max_epochs = 10
+        training_config.check_interval = 5
+        training_config.checkpoint_interval = 100
 
         trainer = Trainer(bell_model, training_config)
         pipeline = TrainingPipeline(trainer, training_config)
@@ -637,25 +422,242 @@ class TestTrainingPipeline:
         plt.close(fig)
 
 
-# ============================================================
-# Tests for Config with Different N-modes
-# ============================================================
-
-class TestScalingConfig:
-    """Tests for n_modes-adaptive scaling."""
-
-    @pytest.mark.parametrize("n_modes", [6, 12, 24, 48])
-    def test_scaling_config_adapts(self, n_modes: int, device: torch.device):
-        config = TrainingConfig()
-        config.scaling.n_modes = n_modes
-
-        model = Bell(n_modes=n_modes, dtype=torch.float32, device=device, verbose=False)
-        n_params = model.training_parameters
-
-        # LR scales with sqrt(1/n_params)
-        expected_lr_scale = math.sqrt(config.scaling.lr_ref_params / n_params)
-        assert expected_lr_scale > 0
-
-
 if __name__ == "__main__":
     pytest.main([__file__, "-v"])
+
+
+# ============================================================
+# Tests for the training from random phases
+# ============================================================
+
+def _random_batches(model, n=64):
+    currents = torch.rand(n, model.n_phases, dtype=model.dtype, device=model.device) * 10
+    target = torch.rand(n, model.n_modes, model.n_modes, dtype=model.dtype, device=model.device)
+    while True:
+        yield currents, target
+
+
+@pytest.fixture(scope="module", params=[Bell, Clements])
+def synthetic_file(request, tmp_path_factory):
+    """Dataset generated with seed 42, as the ones in data/."""
+    path = tmp_path_factory.mktemp("data")
+    truth = request.param(6, non_linear=True, unbalanced_beam_splitters=True, dtype=torch.float32, verbose=False)
+    torch.manual_seed(42)
+    with torch.no_grad():
+        values = generate_random_calibration(truth)
+        for param, value in zip((truth.static_phases, truth.xtalk, truth.nl_factor, truth.sigma), values):
+            param.copy_(value)
+        currents = torch.rand(3000, truth.n_phases) * 10
+        power = truth(currents) ** 2
+    with open(path / "dataset.pkl", "wb") as f:
+        pickle.dump({"currents": currents, "u_exp": power, "u_the": power.to(torch.complex64)}, f)
+    return request.param, path / "dataset.pkl", truth.static_phases.detach().cpu()
+
+
+def _pipeline(arch, tmp_path, seed, max_epochs):
+    config = TrainingConfig()
+    config.max_epochs, config.check_interval, config.seed = max_epochs, 5, seed
+    config.target_fidelity, config.checkpoint_dir = 0.99999, str(tmp_path)
+    model = arch(6, non_linear=True, unbalanced_beam_splitters=True, dtype=torch.float32, verbose=False)
+    return TrainingPipeline(Trainer(model, config), config)
+
+
+def test_configs_of_old_checkpoints_can_be_read():
+    """Checkpoints used to contain config classes that were removed."""
+    assert pickle.loads(b"ccalippo.calibration\nEscapeConfig\n.") is types.SimpleNamespace
+
+
+class TestTrainingFromScratch:
+    def test_same_seed_does_not_start_at_the_truth(self, synthetic_file, tmp_path):
+        arch, _, truth = synthetic_file
+        pipeline = _pipeline(arch, tmp_path, seed=42, max_epochs=1)
+        pipeline._set_seeds(42)
+        reinitialize_model_parameters(pipeline.trainer.model, 10.0)
+        error = (pipeline.trainer.model.static_phases.detach().cpu() - truth)[truth != 0]
+        error = torch.remainder(error + torch.pi, 2 * torch.pi) - torch.pi
+        assert error.abs().mean() > 0.5  # 1.57 for random phases
+
+    def test_reaches_target_with_the_data_seed(self, synthetic_file, tmp_path):
+        arch, path, _ = synthetic_file
+        pipeline = _pipeline(arch, tmp_path, seed=42, max_epochs=1000)
+        reached, _, fidelity = pipeline.run(DataLoader.from_file(path, n_params=pipeline.trainer.model.training_parameters))
+        assert reached and 0.99999 <= fidelity <= 1 + 1e-6
+        # the weights to export are those that reached the target
+        assert pipeline.best_overall_fidelity == fidelity
+        state = pipeline.trainer.model.state_dict()
+        assert all(torch.equal(value, state[name].cpu()) for name, value in pipeline.best_weights.items())
+
+    @pytest.mark.parametrize("fidelity, n_starts", [(0.97, 2), (0.995, 1)])
+    def test_restarts_when_stuck_with_free_crosstalk(self, synthetic_file, tmp_path, fidelity, n_starts):
+        """Heaters with a static phase wrong by pi look healthy, and stop the training below 0.99."""
+        arch, path, _ = synthetic_file
+        pipeline = _pipeline(arch, tmp_path, seed=1, max_epochs=6)  # free, 3 reductions, restart
+        pipeline.config.finetune_patience = pipeline.config.check_interval = 1
+        pipeline.config.min_loss_rel_delta = 1.0  # nothing counts as progress
+        pipeline.config.xt_check_interval = 0
+        trainer, start, starts = pipeline.trainer, pipeline._start, []
+        trainer.evaluate = lambda currents, target: fidelity
+        pipeline._start = lambda: (starts.append(trainer.structure), start())
+        with patch("calippo.calibration.repair_crosstalk", return_value=0):
+            pipeline.run(DataLoader.from_file(path, n_params=trainer.model.training_parameters))
+        assert len(starts) == n_starts
+        assert (trainer.structure is None) == (n_starts == 1)
+        if n_starts == 2:
+            assert trainer.lr == pipeline.config.initial_lr
+
+    @staticmethod
+    def _start_epochs(tmp_path, n_modes, fidelity, loss_of_start, max_epochs):
+        """Epochs at which the pipeline makes a new start, and whether the cross-talk is still structured at the end.
+        Nothing is trained: the loss is ``loss_of_start(start, epochs since then)`` and the fidelity is constant."""
+        model = Bell(n_modes, dtype=torch.float32, device="cpu", verbose=False)
+        config = TrainingConfig(max_epochs=max_epochs, check_interval=1, checkpoint_dir=str(tmp_path))
+        trainer = Trainer(model, config)
+        pipeline = TrainingPipeline(trainer, config)
+        start, starts, epoch = pipeline._start, [], iter(range(max_epochs))
+
+        def train_one_epoch(batches):
+            now = next(epoch)
+            return loss_of_start(len(starts), now - starts[-1])
+
+        # A new start is made at the end of an epoch, so the next one is its first
+        pipeline._start = lambda: (starts.append(pipeline.eval_history["epoch"][-1] + 1 if starts else 0), start())
+        trainer.train_one_epoch, trainer.evaluate = train_one_epoch, lambda currents, target: fidelity
+        data = torch.ones(4, model.n_phases), torch.ones(4, n_modes, n_modes)
+        pipeline.run(types.SimpleNamespace(get_full_train=lambda: data, get_full_test=lambda: data, train=None, batch_size=4))
+        return starts, trainer.structure is not None
+
+    def test_every_start_gets_the_same_time(self, tmp_path):
+        """A new start must not compete with the best loss of the one before, reached after many more epochs."""
+        starts, _ = self._start_epochs(
+            tmp_path, 6, 0.8, lambda start, epoch: start * 0.98 ** min(epoch, 150), max_epochs=600
+        )
+        assert len(starts) == 4
+        assert starts[2] - starts[1] == starts[1] - starts[0] == starts[3] - starts[2] > 150
+
+    @pytest.mark.parametrize("n_modes, patience", [(6, 25), (16, 100), (32, 400)])
+    def test_large_meshes_get_more_patience(self, tmp_path, n_modes, patience):
+        starts, _ = self._start_epochs(tmp_path, n_modes, 0.8, lambda start, epoch: 1.0, max_epochs=patience + 20)
+        assert starts == [0, patience + 1]
+
+    def test_restarts_when_the_repairs_never_end(self, tmp_path):
+        """A start freed with some wrong static phases can need a repair at every check, without getting better."""
+        with patch("calippo.calibration.repair_crosstalk", return_value=1):
+            starts, _ = self._start_epochs(tmp_path, 6, 0.97, lambda start, epoch: 1.0, max_epochs=600)
+        assert len(starts) == 2
+        assert starts[1] > 20 * 25  # after all the attempts
+
+    @pytest.mark.parametrize("n_modes, fidelity, good", [(20, 0.94, False), (32, 0.90, False), (32, 0.93, True)])
+    def test_good_start_depends_on_the_number_of_modes(self, tmp_path, n_modes, fidelity, good):
+        """At N=32 two cross-talk numbers reach 0.94 at best: a plateau there frees the matrix, it does not restart."""
+        starts, structured = self._start_epochs(tmp_path, n_modes, fidelity, lambda start, epoch: 1.0, max_epochs=30)
+        assert starts == [0]
+        assert structured != good
+
+    @staticmethod
+    def _trainer_with_random_model(training_config):
+        torch.manual_seed(0)
+        model = Bell(6, non_linear=True, unbalanced_beam_splitters=True, dtype=torch.float64, device="cpu", verbose=False)
+        with torch.no_grad():
+            model.static_phases.copy_(6 * torch.rand(model.n_phases) * model.static_phases_mask)
+            model.nl_factor.copy_(2e-3 * torch.rand(model.n_phases) * model.static_phases_mask)
+        for param in model.parameters():
+            param.requires_grad_(True)
+        trainer = Trainer(model, training_config)
+        batches = _random_batches(model)
+        trainer.set_current_statistics(next(batches)[0])
+        return model, trainer, batches
+
+    def test_step_without_learning_rate_changes_nothing(self, training_config):
+        """The step works in other variables: going there and back must give the same parameters."""
+        model, trainer, batches = self._trainer_with_random_model(training_config)
+        before = [p.detach().clone() for p in model.parameters()]
+        for group in trainer.optimizer.param_groups:
+            group["lr"] = 0.0
+        trainer.train_one_epoch(batches)
+        for param, old in zip(model.parameters(), before):
+            torch.testing.assert_close(param.detach(), old)
+
+    def test_overfitting_does_not_stop_the_start(self, synthetic_file, tmp_path):
+        arch, path, _ = synthetic_file
+        pipeline = _pipeline(arch, tmp_path, seed=1, max_epochs=21)
+        loader = DataLoader.from_file(path, n_params=pipeline.trainer.model.training_parameters)
+        with patch.object(TrainingPipeline, "_is_overfitting", return_value=True):
+            _, epoch, _ = pipeline.run(loader)
+        assert pipeline.trainer.structure is not None
+        assert epoch == 20
+
+    def test_crosstalk_step_keeps_the_mean_phases(self, training_config):
+        """A cross-talk update must not move the average phases, or Adam crawls."""
+        model, trainer, batches = self._trainer_with_random_model(training_config)
+        for group in trainer.optimizer.param_groups:
+            if group["name"] != "xtalk":
+                group["lr"] = 0.0
+        xtalk = model.xtalk.detach().clone()
+        mean_phases = (model.static_phases + xtalk @ trainer.center).detach()
+        for _ in range(3):
+            trainer.train_one_epoch(batches)
+        assert not torch.allclose(model.xtalk, xtalk)
+        torch.testing.assert_close((model.static_phases + model.xtalk @ trainer.center).detach(), mean_phases)
+
+    @pytest.mark.parametrize("arch", [Bell, Clements])
+    def test_chunks_give_the_same_gradient(self, arch, training_config):
+        model = arch(6, non_linear=True, unbalanced_beam_splitters=True, dtype=torch.float64, device="cpu", verbose=False)
+        trainer = Trainer(model, training_config)
+        for param in model.parameters():
+            param.requires_grad_(True)
+        trainer._step = lambda: None  # keep the gradients, no update
+        currents, target = next(_random_batches(model, n=50))
+        results = []
+        for size, n_chunks in ((10**9, 1), (50 * 36 // 7, 7)):  # 7 uneven chunks
+            training_config.cpu_chunk_size = size
+            assert trainer._n_chunks(currents) == n_chunks
+            loss = trainer.train_one_epoch(iter([(currents, target)] * 4))
+            results.append([torch.tensor(loss), *(p.grad.clone() for p in model.parameters())])
+        for whole, chunked in zip(*results):
+            torch.testing.assert_close(chunked, whole)
+
+    def test_accumulation_gives_the_mean_loss_and_gradient(self, training_config):
+        model, trainer, _ = self._trainer_with_random_model(training_config)
+        trainer._step = lambda: None  # keep the gradients, no update
+        currents, target = next(_random_batches(model, n=40))
+        results = []
+        for steps, batches in ((1, [(currents, target)]), (2, list(zip(currents.chunk(2), target.chunk(2))))):
+            training_config.accumulation_steps = steps
+            loss = trainer.train_one_epoch(iter(batches))
+            results.append([torch.tensor(loss), *(p.grad.clone() for p in model.parameters())])
+        for whole, accumulated in zip(*results):
+            torch.testing.assert_close(accumulated, whole)
+
+    @pytest.mark.parametrize("arch", [Bell, Clements])
+    def test_structured_crosstalk_has_two_parameters(self, arch, training_config, dtype):
+        model = arch(6, dtype=dtype, verbose=False)
+        trainer = Trainer(model, training_config)
+        trainer.start_structured()
+        trainer.init_optimizer(0.1)
+        start = trainer.structure.detach().clone()
+        for _ in range(3):
+            trainer.train_one_epoch(_random_batches(model))
+        assert not torch.allclose(trainer.structure, start)
+        ampl, decay = 2 * torch.pi / 100 * trainer.structure[0].exp(), trainer.structure[1].sigmoid()
+        expected = arch.compute_crosstalk_matrix(6, ampl.item(), decay.item(), dtype=dtype) * model.xtalk_mask.cpu()
+        torch.testing.assert_close(model.xtalk.detach().cpu(), expected)
+
+    @pytest.mark.parametrize("epochs", [30, 200])  # structured cross-talk, everything unfrozen
+    def test_resume_keeps_the_fidelity(self, synthetic_file, tmp_path, epochs):
+        arch, path, _ = synthetic_file
+        first = _pipeline(arch, tmp_path, seed=1, max_epochs=epochs + 1)
+        params = first.trainer.model.training_parameters
+        first.run(DataLoader.from_file(path, n_params=params))
+        first._save_checkpoint(epochs)
+        state = {k: v.clone() for k, v in first.trainer.model.state_dict().items()}
+        structured = first.trainer.structure is not None
+
+        second = _pipeline(arch, tmp_path, seed=1, max_epochs=11)
+        loader = DataLoader.from_file(path, n_params=params)
+        test = loader.get_full_test()
+        before = first.trainer.evaluate(*test)
+        second._load_checkpoint(next(iter(tmp_path.glob(f"*epoch_{epochs}.pkl"))))
+        assert (second.trainer.structure is not None) == structured
+        assert all(torch.equal(v, state[k]) for k, v in second.trainer.model.state_dict().items())
+        second.run(loader, resume_from=str(next(iter(tmp_path.glob(f"*epoch_{epochs}.pkl")))))
+        assert second.trainer.evaluate(*test) > before - 0.005

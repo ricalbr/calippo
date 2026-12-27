@@ -330,32 +330,9 @@ class TestLogTargetReached:
 class TestLogStart:
     """Tests for multi-start logging."""
 
-    def test_start(self, capture_stdout):
-        """Test multi-start begin output."""
-        Log.start(1, 5)
-        output = capture_stdout.readouterr().out
-        assert "INFO" in output
-        assert "Start 1/5" in output
-
-    def test_start_complete(self, capture_stdout):
-        """Test multi-start completion output."""
-        Log.start_complete(1, 0.9999)
-        output = capture_stdout.readouterr().out
-        assert "OK" in output
-        assert "Start 1 complete" in output
-        assert "0.99990" in output
-
 
 class TestLogEscape:
     """Tests for escape logging."""
-
-    def test_escape(self, capture_stdout):
-        """Test escape attempt output."""
-        Log.escape(3, 10)
-        output = capture_stdout.readouterr().out
-        assert "ESCAPE" in output
-        assert "3/10" in output
-        assert "stagnation" in output
 
     def test_max_escapes(self, capture_stdout):
         """Test max escapes reached output."""
@@ -364,24 +341,9 @@ class TestLogEscape:
         assert "ESCAPE" in output
         assert "max attempts reached" in output
 
-    def test_no_anomalies(self, capture_stdout):
-        """Test no anomalies found output."""
-        Log.no_anomalies()
-        output = capture_stdout.readouterr().out
-        assert "ESCAPE" in output
-        assert "no anomalies found" in output
-
 
 class TestLogBestUpdate:
     """Tests for Log.best_update method."""
-
-    def test_best_update(self, capture_stdout):
-        """Test new best fidelity output."""
-        Log.best_update(0.99999)
-        output = capture_stdout.readouterr().out
-        assert "OK" in output
-        assert "new best fidelity" in output
-        assert "0.999990" in output
 
 
 class TestLogCheckpoint:
@@ -405,22 +367,6 @@ class TestLogCheckpoint:
 
 class TestLogLR:
     """Tests for LR logging."""
-
-    def test_lr_found(self, capture_stdout):
-        """Test LR finder result output."""
-        Log.lr_found(1.23e-4)
-        output = capture_stdout.readouterr().out
-        assert "INFO" in output
-        assert "1.230e-04" in output
-
-    def test_lr_change(self, capture_stdout):
-        """Test LR scheduler change output."""
-        Log.lr_change(1e-3, 5e-4, "plateau")
-        output = capture_stdout.readouterr().out
-        assert "INFO" in output
-        assert "1.00e-03" in output
-        assert "5.00e-04" in output
-        assert "plateau" in output
 
 
 class TestLogModelSummary:
@@ -512,13 +458,6 @@ class TestLogCalExport:
         assert "CKPT" in output
         assert "calibration exported" in output
         assert "calibration_F0_9999.pkl" in output
-
-    def test_cal_loaded(self, capture_stdout):
-        """Test calibration load output."""
-        Log.cal_loaded("/path/to/calibration.pkl")
-        output = capture_stdout.readouterr().out
-        assert "CKPT" in output
-        assert "calibration loaded" in output
 
 
 class TestLogGeneric:
