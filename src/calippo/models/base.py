@@ -576,7 +576,8 @@ class Mesh(ClementsDecompositionMixin, torch.nn.Module, ABC):
         target_diff = torch.remainder((phases_used - static_phases).T, 2 * torch.pi)
         I2_eff = self.minimize_currents(target_diff, xtalk).T
 
-        # Closed-form inversion of I2_eff = I2 * (1 + nl_factor * I2), for factors of any sign and also zero
+        # Closed-form inversion of I2_eff = I2 * (1 + nl_factor * I2), for factors of any sign (files of other
+        # models can have negative ones) and also zero
         nl_factor = self.nl_factor[self.static_phases_mask].to(dtype)
         I2 = 2 * I2_eff / (1 + torch.sqrt((1 + 4 * nl_factor * I2_eff).clamp_min(0)))
 

@@ -122,13 +122,14 @@ def read_checkpoint(path: str | pathlib.Path) -> dict:
 
 
 def apply_constraints(model: Mesh) -> None:
-    """Give the cross-talk the signs that the layout fixes, in place. The non-linear factors have none: they are positive
-    for heaters that get more resistive when hot, as in gold, and negative on the chromium chips made in Vienna."""
+    """Give the parameters their known signs, in place: those that the layout fixes to the cross-talk, and the positive one
+    to the non-linear factors, because a heater gets more resistive when it is hot."""
     with torch.no_grad():
         flat, free = model.xtalk.view(-1), model.xtalk_sign_free
         kept = flat[free]
         model.xtalk.abs_().mul_(model.xtalk_sign)
         flat[free] = kept
+        model.nl_factor.abs_()
 
 
 def state_dict_to_cpu(model: Mesh) -> dict[str, torch.Tensor]:

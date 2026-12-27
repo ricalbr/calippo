@@ -112,7 +112,7 @@ class TestApplyConstraints:
 
     @pytest.mark.parametrize("arch", [Bell, Clements])
     @pytest.mark.parametrize("non_linear", [True, False])
-    def test_only_the_signs_fixed_by_the_layout(self, arch, non_linear):
+    def test_known_signs(self, arch, non_linear):
         model = arch(6, non_linear=non_linear, unbalanced_beam_splitters=True, verbose=False)
         with torch.no_grad():
             for param in (model.xtalk, model.nl_factor):
@@ -122,7 +122,7 @@ class TestApplyConstraints:
         expected = xtalk.abs() * model.xtalk_sign
         expected.view(-1)[model.xtalk_sign_free] = xtalk.view(-1)[model.xtalk_sign_free]
         assert torch.equal(model.xtalk, expected)
-        assert torch.equal(model.nl_factor, nl_factor)
+        assert torch.equal(model.nl_factor, nl_factor.abs())
 
 
 class TestStateDictToCPU:
@@ -465,13 +465,11 @@ def test_checkpoints_saved_from_another_folder_can_be_read(tmp_path, module):
 class TestTrainingFromScratch:
     @pytest.mark.parametrize("arch", [Bell, Clements])
     def test_signs_that_the_layout_does_not_fix(self, arch, tmp_path):
-        """Heaters less resistive when hot, as on the measured chromium chips, and errors large enough to give both signs
-        to the coefficients of the heaters halfway between two arms."""
+        """Errors large enough to give both signs to the coefficients of the heaters halfway between two arms."""
         torch.manual_seed(5)
         chip = arch(6, non_linear=True, unbalanced_beam_splitters=True, dtype=torch.float32, verbose=False)
         with torch.no_grad():
             values = generate_random_calibration(chip, noise=0.1)
-            values[2].neg_()
             for param, value in zip((chip.static_phases, chip.xtalk, chip.nl_factor, chip.sigma), values):
                 param.copy_(value)
             currents = torch.rand(3000, chip.n_phases) * 10
@@ -484,10 +482,28 @@ class TestTrainingFromScratch:
         reached, _, _ = pipeline.run(loader)
         assert reached
         found = pipeline.trainer.model
-        assert (found.nl_factor[chip.static_phases_mask] < 0).float().mean() > 0.9
+        assert (found.nl_factor >= 0).all()
         torch.testing.assert_close(
             found.xtalk.detach().view(-1)[free], chip.xtalk.detach().view(-1)[free], atol=5e-4, rtol=0
         )
+
+    @pytest.mark.parametrize("arch", [Bell, Clements])
+    def test_non_linear_factors_stay_positive(self, arch, tmp_path):
+        """Even when the phases of the chip grow less than the squared current, and negative factors would fit better."""
+        torch.manual_seed(5)
+        chip = arch(6, non_linear=True, unbalanced_beam_splitters=True, dtype=torch.float32, verbose=False)
+        with torch.no_grad():
+            values = generate_random_calibration(chip)
+            values[2].neg_()
+            for param, value in zip((chip.static_phases, chip.xtalk, chip.nl_factor, chip.sigma), values):
+                param.copy_(value)
+            currents = torch.rand(3000, chip.n_phases) * 10
+            power = chip(currents) ** 2
+        pipeline = _pipeline(arch, tmp_path, seed=1, max_epochs=400)
+        loader = DataLoader(currents, power, torch.zeros_like(power), n_params=chip.training_parameters)
+        pipeline.run(loader)
+        assert pipeline.trainer.model.nl_factor.requires_grad  # they were trained
+        assert (pipeline.trainer.model.nl_factor >= 0).all() and (pipeline.best_weights["nl_factor"] >= 0).all()
 
     def test_counts_starts_and_repairs(self, synthetic_file, tmp_path):
         """What the training had to do, for the report. ``repair_crosstalk`` always finds 2 bad coefficients here."""

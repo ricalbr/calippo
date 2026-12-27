@@ -58,7 +58,7 @@ Almost all of them are in the cross-talk matrix :math:`X`: 113 of 178 in a Bell 
 
 If the upper arm is closer the coefficient is positive, otherwise it is negative. The sign is known from the layout before any measurement, and calippo never lets it change. The exception is a heater as far from one arm as from the other: 24 coefficients of 143 in Clements with 6 modes, 8 of 113 in Bell. There the two amounts of heat cancel, and small differences between the waveguides decide the sign. These coefficients are free.
 
-**Non-linear heaters.** If the heater kept its resistance, the phase would grow exactly with :math:`I^2`. Gold gets more resistive when it is hot, so its :math:`\nu` is positive, and large: 40 to 80% at the current of a :math:`2\pi` shift. The two chromium chips made in Vienna go the other way: at full current their phase is 5 to 6% *smaller* than :math:`I^2` predicts, by the same amount in all the heaters. calippo leaves the sign free. When it was forced to be positive, these two chips stopped at 0.9990.
+**Non-linear heaters.** If the heater kept its resistance, the phase would grow exactly with :math:`I^2`. Gold gets more resistive when it is hot, so its :math:`\nu` is positive, and large: 40 to 80% at the current of a :math:`2\pi` shift. The two chromium chips made in Vienna go the other way: at full current their phase is 5 to 6% *smaller* than :math:`I^2` predicts, by the same amount in all the heaters. A single heater cannot do this, because its resistance grows with the temperature, so the cause is something common to the whole chip, like the current source or the glass. calippo keeps :math:`\nu` positive and does not model this effect, and these two chips stop at 0.9990.
 
 **The heat profile.** On the measured chips the heat falls about as the inverse of the distance:
 
@@ -142,8 +142,8 @@ The times are indicative: some of these runs shared the processor with others.
 =================================  ==============
 Chip                               Test fidelity
 =================================  ==============
-Clements 6, chromium, PIC6810      0.9994
-Clements 6, chromium, 2025         0.9997
+Clements 6, chromium, PIC6810      0.9990
+Clements 6, chromium, 2025         0.9990
 Bell 6, chromium                   0.9998
 Clements 8, chromium                0.9996
 Clements 6, gold                    0.9999

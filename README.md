@@ -4,7 +4,7 @@
 Digital twins of universal photonic processors, in PyTorch. A processor is a mesh of Mach-Zehnder interferometers with one heater per phase. calippo learns, from pairs of (heater currents, measured output powers), everything needed to predict the chip and to control it: static phases, thermal cross-talk, non-linear response of the heaters and splitting ratios.
 
 - Two meshes, **Clements** and **Bell**, with an even number of modes.
-- From random phases to an amplitude fidelity of 0.99999 on simulated chips, up to 32 modes for Bell and 24 for Clements, and 0.9994 to 0.9998 on three measured chromium chips with 6 modes.
+- From random phases to an amplitude fidelity of 0.99999 on simulated chips, up to 32 modes for Bell and 24 for Clements, and 0.9990 to 0.9998 on three measured chromium chips with 6 modes.
 - The same code on CPU and GPU, in `float32` or `float64`.
 
 How it works, and what to do when a calibration does not converge: [docs/guide.rst](docs/guide.rst).
