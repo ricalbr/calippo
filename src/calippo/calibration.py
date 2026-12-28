@@ -377,7 +377,9 @@ class TrainingPipeline:
 
         # Measured from N=6 to 32: a small mesh soon shows if a start is good, a large one stays longer at the random
         # level. The fidelity that two cross-talk numbers can reach goes down in proportion to N
-        start_patience = max(config.finetune_patience, config.escape_patience * (model.n_modes / 16) ** 2)
+        start_patience = max(
+            config.finetune_patience, config.escape_patience * (model.n_modes / 16) ** 2
+        )
         good_fidelity = 1 - (1 - config.restart_fidelity) * max(1, model.n_modes / 20)
 
         best_loss, stuck, restarts, attempts = math.inf, 0, 0, 0
@@ -441,7 +443,10 @@ class TrainingPipeline:
                 continue
             stuck = 0
             exhausted = attempts >= config.max_escape_attempts
-            can_restart = fid_test < config.curriculum_xtalk_fidelity and restarts < config.max_restarts
+            can_restart = (
+                fid_test < config.curriculum_xtalk_fidelity
+                and restarts < config.max_restarts
+            )
             if starting and not good_start and restarts < config.max_restarts:
                 Log.info(
                     "No progress with structured cross-talk, restarting from new random phases"
@@ -465,8 +470,14 @@ class TrainingPipeline:
                 self.n_repairs += n_ill
                 Log.xt_fix(f"escape {attempts}/{config.max_escape_attempts}", n_ill)
                 trainer.init_optimizer(restart_lr)
-            elif can_restart and (
-                exhausted or trainer.lr <= restart_lr * config.escape_lr_reduction**config.stuck_lr_reductions
+            elif (
+                can_restart
+                and (
+                    exhausted
+                    or trainer.lr
+                    <= restart_lr
+                    * config.escape_lr_reduction**config.stuck_lr_reductions
+                )
             ):  # a few static phases are wrong by pi: the others compensate, or the repairs never end
                 Log.info(f"Stuck at {fid_test:.5f}, restarting from new random phases")
                 self._start()
@@ -723,7 +734,7 @@ if __name__ == "__main__":
     data_dir = root_dir / "data" / "synthetic_datasets"
     cal_dir = root_dir / "data" / "synthetic_calibrations"
 
-    n_modes = 24
+    n_modes = 6
     arch = "bell"
     datapath = data_dir / f"{arch.upper()}{n_modes}" / "dataset.pkl"
 
