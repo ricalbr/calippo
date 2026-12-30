@@ -68,7 +68,9 @@ class TrainingConfig:
     escape_patience: int = (
         100  # epochs without progress before a restart at N=16, grows as N^2 (see run)
     )
-    restart_fidelity: float = 0.95  # above it a start is good: free the cross-talk, not restart. Lower above N=20
+    # Above it a start is good: free the cross-talk, not restart. Lower above N=20. None: 0.95, or 0.90 for a redundant
+    # chip, because the measured ones stop at 0.92 to 0.93 with two cross-talk numbers
+    restart_fidelity: float | None = None
     max_restarts: int = 30
     stuck_lr_reductions: int = 3  # restart also when still below curriculum_xtalk_fidelity after this many reductions
 
@@ -156,21 +158,40 @@ def reinitialize_model_parameters(model: Mesh, current_2pi: float) -> None:
         model.nl_factor.requires_grad = False
 
 
+def heat_profile_xtalk(model: Mesh) -> torch.Tensor:
+    """Cross-talk matrix of the heat profile closest to the one of the model (least squares on its amplitude and decay)."""
+
+    def profile(decay: float) -> torch.Tensor:
+        shape = {"dtype": model.dtype, "device": model.device, "redundant": model.redundant}
+        return model.compute_crosstalk_matrix(model.n_modes, 1.0, decay, **shape) * model.xtalk_mask
+
+    # The heat is amplitude * (own waveguide + decay * other waveguides): linear in amplitude and amplitude * decay
+    own = profile(0.0)
+    others = profile(1.0) - own
+    parts = torch.stack([own.flatten(), others.flatten()])
+    weights = torch.linalg.solve(parts @ parts.T, parts @ model.xtalk.detach().flatten())
+    return weights[0] * own + weights[1] * others
+
+
 def repair_crosstalk(model: Mesh) -> int:
     """Reset implausible cross-talk coefficients, and return how many they are.
 
     The reference is the median of the diagonal. A diagonal entry is implausible when it is more than 50% away from it,
     and its heater also gets a new random static phase. The others are implausible above 30%, and are reset to 10%.
+
+    In a redundant chip some heaters are on the lower arm of the others, and their coefficients are as large as the
+    diagonal. There the others are implausible when they are more than 30% away from the heat profile, and go back to it.
     """
     with torch.no_grad():
         xtalk, sign, used = model.xtalk, model.xtalk_sign, model.static_phases_mask
         diag = xtalk.diagonal().abs()
         reference = diag[used].median().clamp_min(1e-8)
         bad_diag = used & ((diag - reference).abs() > 0.5 * reference)
-        bad_off = model.xtalk_mask & (xtalk.abs() > 0.3 * reference)
+        expected = heat_profile_xtalk(model) if model.redundant else torch.zeros_like(xtalk)
+        bad_off = model.xtalk_mask & ((xtalk - expected).abs() > 0.3 * reference)
         bad_off.fill_diagonal_(False)
 
-        xtalk[bad_off] = sign[bad_off] * 0.1 * reference
+        xtalk[bad_off] = (expected if model.redundant else sign * 0.1 * reference)[bad_off]
         n_diag, n_off = int(bad_diag.sum()), int(bad_off.sum())
         if n_diag:
             xtalk.diagonal()[bad_diag] = sign.diagonal()[bad_diag] * reference
@@ -252,6 +273,7 @@ class Trainer:
             self.structure[1].sigmoid(),
             dtype=model.dtype,
             device=model.device,
+            redundant=model.redundant,
         )
         return xtalk * model.xtalk_mask
 
@@ -365,6 +387,8 @@ class TrainingPipeline:
             config.accumulation_steps = (
                 4 if model.n_modes > 24 else 2 if model.n_modes > 16 else 1
             )
+        if config.restart_fidelity is None:
+            config.restart_fidelity = 0.90 if model.redundant else 0.95
         first_epoch = 0
         if resume_from:
             first_epoch = self._load_checkpoint(resume_from) + 1
@@ -697,6 +721,7 @@ class TrainingPipeline:
             "n_modes": model.n_modes,
             "n_phases": model.n_phases,
             "n_used_phases": model.n_used_phases,
+            "redundant": model.redundant,
             "non_linear": model.non_linear,
             "unbalanced_beam_splitters": model.unbalanced_beam_splitters,
             "device": str(model.device),

@@ -231,6 +231,21 @@ class TestRepairCrosstalk:
         assert repair_crosstalk(bell_model) == 2
         assert repair_crosstalk(bell_model) == 0
 
+    def test_redundant_chip(self):
+        """Some heaters are on the lower arm of the others: their coefficients are large, and right."""
+        model = Bell(12, non_linear=True, dtype=torch.float64, device="cpu", verbose=False, redundant=True)
+        with torch.no_grad():  # decay of the measured chips with 12 and 20 modes
+            model.xtalk.copy_(generate_random_calibration(model, decay_factor=0.32)[1])
+        good = model.xtalk.detach().clone()
+        assert repair_crosstalk(model) == 0
+        assert torch.equal(model.xtalk, good)
+
+        last = 23  # heater on the last waveguide of the second column
+        with torch.no_grad():
+            model.xtalk[12, last] = 0
+        assert repair_crosstalk(model) == 1
+        assert model.xtalk[12, last].item() == pytest.approx(good[12, last].item(), rel=0.1)
+
 
 # ============================================================
 # Tests for Trainer
@@ -576,10 +591,10 @@ class TestTrainingFromScratch:
         assert sorted(set(pipeline.eval_history["lr"])) == pytest.approx([0.025, 0.05, 0.1])
 
     @staticmethod
-    def _start_epochs(tmp_path, n_modes, fidelity, loss_of_start, max_epochs):
+    def _start_epochs(tmp_path, n_modes, fidelity, loss_of_start, max_epochs, redundant=False):
         """Epochs at which the pipeline makes a new start, and whether the cross-talk is still structured at the end.
         Nothing is trained: the loss is ``loss_of_start(start, epochs since then)`` and the fidelity is constant."""
-        model = Bell(n_modes, dtype=torch.float32, device="cpu", verbose=False)
+        model = Bell(n_modes, dtype=torch.float32, device="cpu", verbose=False, redundant=redundant)
         config = TrainingConfig(max_epochs=max_epochs, check_interval=1, checkpoint_dir=str(tmp_path))
         trainer = Trainer(model, config)
         pipeline = TrainingPipeline(trainer, config)
@@ -622,6 +637,12 @@ class TestTrainingFromScratch:
         starts, structured = self._start_epochs(tmp_path, n_modes, fidelity, lambda start, epoch: 1.0, max_epochs=30)
         assert starts == [0]
         assert structured != good
+
+    @pytest.mark.parametrize("redundant", [False, True])
+    def test_good_start_of_a_redundant_chip(self, tmp_path, redundant):
+        """The measured chip with 20 modes stops at 0.924 with two cross-talk numbers."""
+        _, structured = self._start_epochs(tmp_path, 20, 0.92, lambda start, epoch: 1.0, 30, redundant)
+        assert structured != redundant
 
     @staticmethod
     def _trainer_with_random_model(training_config):

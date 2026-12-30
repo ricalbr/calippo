@@ -10,6 +10,7 @@ import pytest
 from calippo.calibration import Trainer
 from calippo.dataloader import DataLoader
 from calippo.models import Clements
+from calippo.simulation import generate_synthetic_dataset
 from calippo.tools import amplitude_fidelity
 
 SCRIPTS = pathlib.Path(__file__).resolve().parents[1] / "scripts"
@@ -71,3 +72,12 @@ def test_calibrate_interrupted(calibrate, capsys, monkeypatch):
 def test_calibrate_wrong_arguments(calibrate, arguments):
     with pytest.raises(SystemExit):
         calibrate("bell", *arguments)
+
+
+@pytest.mark.parametrize("redundant", [False, True])
+def test_calibrate_wrong_heaters(calibrate, tmp_path, capsys, redundant):
+    """The file and ``--redundant`` must agree: the message says what to do."""
+    _, data = generate_synthetic_dataset(6, num_samples=20, seed=1, folder=tmp_path, redundant=not redundant)
+    with pytest.raises(SystemExit):
+        calibrate("bell", "6", "--data", str(data), *["--redundant"] * redundant)
+    assert ("leave out --redundant" if redundant else "use --redundant") in capsys.readouterr().err

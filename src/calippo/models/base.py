@@ -100,6 +100,10 @@ class Mesh(ClementsDecompositionMixin, torch.nn.Module, ABC):
         Real floating-point type of parameters, phases and currents: ``torch.float32``
         or ``torch.float64`` (default). Unitaries and mixing layers use the matching
         complex type (``complex64`` or ``complex128``), available as ``self.cdtype``.
+    redundant : bool, optional
+        If True, the chip has a heater on every waveguide of every layer, ``N^2``, and all of them can have a current
+        (only Bell). The mesh does not need the ones that are added, so they have no phase, but their heat reaches the
+        phases of the others. Default is False: ``N(N-1)`` heaters, and those that the mesh does not need are off.
     """
 
     def __init__(
@@ -111,6 +115,7 @@ class Mesh(ClementsDecompositionMixin, torch.nn.Module, ABC):
         device: str | torch.device | None = None,
         dtype: str | torch.dtype = torch.float64,
         verbose: bool = True,
+        redundant: bool = False,
     ) -> None:
         super().__init__()
 
@@ -119,7 +124,9 @@ class Mesh(ClementsDecompositionMixin, torch.nn.Module, ABC):
             Log.error(f"Modes must be EVEN for this version. We shall take {n_modes} modes.")
 
         self.n_modes = n_modes  # Number of modes
-        self.n_phases = (n_modes - 1) * n_modes  # Number of tunable parameters
+        self.redundant = redundant  # Heater on every waveguide flag
+        self.n_phases = n_modes * (n_modes if redundant else n_modes - 1)  # Number of heaters, one current each
+        self.n_mzis = n_modes * (n_modes - 1) // 2  # Number of interferometers
         self.n_used_phases = (n_modes - 1) ** 2  # Number of in-use tunable parameters
         self.non_linear = non_linear  # Thermal phase shifters non-linear flag
         self.unbalanced_beam_splitters = unbalanced_beam_splitters  # Unbalanced beam splitters flag
@@ -133,13 +140,16 @@ class Mesh(ClementsDecompositionMixin, torch.nn.Module, ABC):
         self.cdtype = _COMPLEX_OF[dtype]
 
         # Signs of the cross-talk, and which phases and coefficients exist in this layout (buffers, not trainable)
-        xtalk_sign = self._xtalk_sign(self.n_modes, dtype=self.dtype)
+        xtalk_sign = self._xtalk_sign(self.n_modes, dtype=self.dtype, redundant=redundant)
         self.register_buffer("xtalk_sign", xtalk_sign, persistent=False)
         self.register_buffer("static_phases_mask", xtalk_sign.diagonal() != 0)
         self.register_buffer("xtalk_mask", xtalk_sign != 0)
+        # Heaters that change some phase. The same as static_phases_mask, unless the chip is redundant
+        self.register_buffer("heater_mask", self.xtalk_mask.any(0), persistent=False)
         # A heater as far from one arm as from the other gives no net heat: small differences decide the sign, not the
         # layout. Positions of these coefficients in the flattened matrix
-        ideal_xtalk = self.compute_crosstalk_matrix(self.n_modes, dtype=self.dtype) * self.xtalk_mask
+        ideal_xtalk = self.compute_crosstalk_matrix(self.n_modes, dtype=self.dtype, redundant=redundant)
+        ideal_xtalk = ideal_xtalk * self.xtalk_mask
         sign_free = (self.xtalk_mask & (ideal_xtalk == 0)).flatten().nonzero().squeeze(1)
         self.register_buffer("xtalk_sign_free", sign_free, persistent=False)
         self._build_lookup_tables()
@@ -149,7 +159,7 @@ class Mesh(ClementsDecompositionMixin, torch.nn.Module, ABC):
         else:
             static_phases, nl_factor = torch.zeros(2, self.n_phases, dtype=self.dtype).unbind()
             xtalk = ideal_xtalk
-            sigma = torch.full((self.n_phases // 2,), torch.pi / 4, dtype=self.dtype)
+            sigma = torch.full((self.n_mzis,), torch.pi / 4, dtype=self.dtype)
         self.static_phases = torch.nn.Parameter(static_phases.clone())
         self.xtalk = torch.nn.Parameter(xtalk)
         self.nl_factor = torch.nn.Parameter(nl_factor.clone())
@@ -168,6 +178,7 @@ class Mesh(ClementsDecompositionMixin, torch.nn.Module, ABC):
                 device=self.device,
                 dtype=self.dtype,
                 xtalk_nz=int(self.xtalk_mask.sum().item()),
+                n_heaters=int(self.heater_mask.sum().item()),
             )
 
     @property
@@ -175,12 +186,13 @@ class Mesh(ClementsDecompositionMixin, torch.nn.Module, ABC):
         """Number of trainable numbers: used static phases and cross-talk coefficients, plus non-linear factors and beam
         splitters when the model has them."""
         n_static, n_xtalk = int(self.static_phases_mask.sum()), int(self.xtalk_mask.sum())
-        n_sigma = self.n_phases // 2 if self.unbalanced_beam_splitters else 0
-        return n_static * (2 if self.non_linear else 1) + n_xtalk + n_sigma
+        n_nl = int(self.heater_mask.sum()) if self.non_linear else 0
+        n_sigma = self.n_mzis if self.unbalanced_beam_splitters else 0
+        return n_static + n_nl + n_xtalk + n_sigma
 
     @staticmethod
     @abstractmethod
-    def _xtalk_sign(n_modes: int, dtype: torch.dtype) -> torch.Tensor:
+    def _xtalk_sign(n_modes: int, dtype: torch.dtype, redundant: bool = False) -> torch.Tensor:
         """Generate the cross-talk sign matrix for the specific architecture.
 
         Parameters
@@ -189,6 +201,8 @@ class Mesh(ClementsDecompositionMixin, torch.nn.Module, ABC):
             Number of optical modes.
         dtype : torch.dtype
             Output data type.
+        redundant : bool, optional
+            Heater on every waveguide, see ``Mesh``.
 
         Returns
         -------
@@ -199,7 +213,7 @@ class Mesh(ClementsDecompositionMixin, torch.nn.Module, ABC):
 
     @staticmethod
     @abstractmethod
-    def light_paths(n_modes: int) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+    def light_paths(n_modes: int, redundant: bool = False) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
         """Where the light that sets each phase travels.
 
         A phase of the mesh is the difference between the two arms of an interferometer. Whatever changes the waveguides
@@ -217,13 +231,15 @@ class Mesh(ClementsDecompositionMixin, torch.nn.Module, ABC):
 
     @classmethod
     @lru_cache(maxsize=4)  # needed at every step while the training keeps the cross-talk structured
-    def _heated_arms(cls, n_modes: int, device: torch.device | None) -> tuple[torch.Tensor, ...]:
+    def _heated_arms(cls, n_modes: int, redundant: bool, device: torch.device | None) -> tuple[torch.Tensor, ...]:
         """Distance of each phase shifter from each waveguide, ``(n_phases, n_modes)``. Then, for each cross-talk
         coefficient, its flat position in the matrix, and those of the two arms of the victim in the distances."""
-        layer, mode, paths = cls.light_paths(n_modes)
+        layer, mode, paths = cls.light_paths(n_modes, redundant)
         upper, lower = paths[:, :, layer]  # arms of each victim in the layer of each aggressor
         interacts = upper != lower
-        victim, aggressor = (interacts & interacts.diagonal()).nonzero(as_tuple=True)
+        if not redundant:  # the heaters that the mesh does not need are off
+            interacts = interacts & interacts.diagonal()
+        victim, aggressor = interacts.nonzero(as_tuple=True)
         distance = (torch.arange(n_modes) - mode.unsqueeze(1)).abs()
         position = victim * len(mode) + aggressor
         arms = (aggressor * n_modes + arm[victim, aggressor] for arm in (upper, lower))
@@ -239,6 +255,7 @@ class Mesh(ClementsDecompositionMixin, torch.nn.Module, ABC):
         scatter: torch.Tensor | None = None,
         dtype: torch.dtype = torch.float64,
         device: torch.device | None = None,
+        redundant: bool = False,
     ) -> torch.Tensor:
         """Plausible cross-talk matrix for any number of modes, from the heat that each phase shifter gives to the
         waveguides of its layer.
@@ -263,13 +280,15 @@ class Mesh(ClementsDecompositionMixin, torch.nn.Module, ABC):
             Exponent of the decrease with the distance beyond the nearest waveguides. Default 1.
         scatter : torch.Tensor, optional
             Factors ``(n_phases, n_modes)`` that multiply the heat of each phase shifter on each waveguide.
+        redundant : bool, optional
+            Heater on every waveguide, see ``Mesh``.
 
         Returns
         -------
         torch.Tensor
             Cross-talk matrix ``(n_phases, n_phases)`` in rad/mA2: rows are victims, columns are aggressors.
         """
-        distance, position, upper, lower = cls._heated_arms(n_modes, device)
+        distance, position, upper, lower = cls._heated_arms(n_modes, redundant, device)
         heat = xtalk_ampl * torch.where(distance == 0, 1.0, decay / distance.clamp(min=1).to(dtype) ** falloff)
         if scatter is not None:
             heat = heat * scatter
@@ -386,14 +405,14 @@ class Mesh(ClementsDecompositionMixin, torch.nn.Module, ABC):
         # Get nl_factor
         if self.non_linear:
             nl_factor = torch.as_tensor(calibration["nl_factor"], dtype=dtype, device=device)
-            nl_factor *= self.static_phases_mask.to(dtype)
+            nl_factor *= self.heater_mask.to(dtype)
         else:
             nl_factor = torch.zeros(self.n_phases, dtype=dtype, device=device)
 
         if self.unbalanced_beam_splitters:
             sigma = torch.as_tensor(calibration["sigma"], dtype=dtype, device=device)
         else:
-            sigma = torch.pi / 4 * torch.ones(self.n_phases // 2, dtype=dtype, device=device)
+            sigma = torch.pi / 4 * torch.ones(self.n_mzis, dtype=dtype, device=device)
 
         return static_phases, xtalk, nl_factor, sigma
 
@@ -537,7 +556,7 @@ class Mesh(ClementsDecompositionMixin, torch.nn.Module, ABC):
         """
         Calculate the currents in mA required to achieve target optical phases,
         compensating for cross-talk and non-linear calibration.
-        Supports single or batch processing.
+        Supports single or batch processing. The heaters that the mesh does not need stay at 0.
 
         Parameters
         ----------
@@ -569,8 +588,7 @@ class Mesh(ClementsDecompositionMixin, torch.nn.Module, ABC):
         phases_used = phases[:, self.static_phases_mask]
         static_phases = self.static_phases[self.static_phases_mask].to(dtype)
 
-        used_rows = torch.any(self.xtalk_mask, dim=0)
-        xtalk = self.xtalk[used_rows][:, used_rows].to(dtype)
+        xtalk = self.xtalk[self.static_phases_mask][:, self.static_phases_mask].to(dtype)
 
         # Numerical inversion: xtalk @ I2_eff = target_diff, with phases wrapped to [0, 2*pi)
         target_diff = torch.remainder((phases_used - static_phases).T, 2 * torch.pi)
@@ -596,7 +614,7 @@ class Mesh(ClementsDecompositionMixin, torch.nn.Module, ABC):
         I2 = currents.to(device=self.device, dtype=self.dtype) ** 2
         # The masks also stop the gradients of what does not exist in the chip
         if self.non_linear:
-            I2 = I2 * (1 + (self.nl_factor * self.static_phases_mask) * I2)
+            I2 = I2 * (1 + (self.nl_factor * self.heater_mask) * I2)
         phases = torch.addmm(self.static_phases * self.static_phases_mask, I2, (self.xtalk * self.xtalk_mask).T)
         return torch.abs(self._propagate(phases)).contiguous()
 
@@ -632,13 +650,14 @@ class Mesh(ClementsDecompositionMixin, torch.nn.Module, ABC):
 
         sp_mask = self.static_phases_mask.detach().to(dtype=dtype, device="cpu")
         xt_mask = self.xtalk_mask.detach().to(dtype=dtype, device="cpu")
+        nl_mask = self.heater_mask.detach().to(dtype=dtype, device="cpu")
 
         calibration = {
             "N": int(self.n_modes),
             "n_heaters": int(self.n_phases),
             "static_phases": torch.remainder(static * sp_mask, 2 * torch.pi).numpy(),
             "xt_matrix": (xtalk * xt_mask).numpy(),
-            "nl_factor": (nl_factor * sp_mask).numpy(),
+            "nl_factor": (nl_factor * nl_mask).numpy(),
             "sigma": param("sigma").numpy(),
         }
 

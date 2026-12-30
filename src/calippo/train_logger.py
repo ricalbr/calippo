@@ -304,6 +304,7 @@ class Log:
         device: torch.device,
         dtype: torch.dtype,
         xtalk_nz: int | None = None,
+        n_heaters: int | None = None,
     ) -> None:
         """Model architecture summary in a box (no colors, bold only).
 
@@ -327,13 +328,15 @@ class Log:
             Data type of the model.
         xtalk_nz : int, optional
             Number of non-zero cross-talk elements. If None, computed automatically.
+        n_heaters : int, optional
+            Number of heaters that can have a current, each with a non-linear factor. If None, ``n_used``.
         """
         # Calculate total trainable params
         if xtalk_nz is None:
             # Fallback: compute exact xtalk non-zero count per architecture
             xtalk_nz = Log._compute_xtalk_nz(architecture, n_modes)
-        nl_params = n_used if non_linear else 0
-        sigma_params = n_phases // 2 if unbalanced_beam_splitters else 0
+        nl_params = (n_heaters or n_used) if non_linear else 0
+        sigma_params = n_modes * (n_modes - 1) // 2 if unbalanced_beam_splitters else 0
         total_params = n_used + xtalk_nz + nl_params + sigma_params
 
         # Box drawing characters (plain ASCII)

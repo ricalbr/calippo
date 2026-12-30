@@ -396,3 +396,14 @@ class TestDataGenerationEdgeCases:
                 model(data["currents"].to(device)) ** 2, data["u_exp"].to(device), atol=1e-5, rtol=0
             )
         assert amplitude_fidelity(data["u_the"].abs(), data["u_exp"].sqrt()).mean() < 0.95  # not calibrated yet
+
+
+def test_redundant_dataset(tmp_path):
+    """A heater on every waveguide: the calibration written with the dataset predicts it."""
+    cal_path, data_path = generate_synthetic_dataset(6, num_samples=50, seed=1, folder=tmp_path, redundant=True)
+    data = pickle.loads(data_path.read_bytes())
+    assert data["currents"].shape == (50, 36)
+    settings = {"non_linear": True, "unbalanced_beam_splitters": True, "dtype": torch.float32, "device": "cpu"}
+    model = Bell(6, str(cal_path), verbose=False, redundant=True, **settings)
+    assert (model.nl_factor > 0).all()
+    torch.testing.assert_close(model(data["currents"]).detach() ** 2, data["u_exp"], atol=1e-5, rtol=1e-4)

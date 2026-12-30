@@ -25,6 +25,8 @@ Two beam splitters with a phase between them make a Mach-Zehnder interferometer 
 
 Both have :math:`N(N-1)` heater positions, and only :math:`(N-1)^2` of them change the output powers. calippo keeps the unused ones in every array, so that currents and phases always have :math:`N(N-1)` columns, and masks them.
 
+Some Bell chips have a heater on every waveguide of every layer, :math:`N^2`, and use them all: ``Bell(n_modes, redundant=True)``. The added heaters have no phase of their own, because no output power needs it, but they warm the other waveguides. In the matrix :math:`X` below they are columns without a row.
+
 
 The model
 ---------
@@ -157,6 +159,7 @@ When it does not converge
 
 **The fidelity stays near 0.8.** With more than 20 modes this is normal at first: wait about 250 epochs with 24 modes and 900 with 32. Otherwise check the data:
 
+- Does the chip have a heater on every waveguide, all with a current? Then it needs ``redundant=True``.
 - Are the columns of ``currents`` in the order of the model? For Bell, layer after layer, from the top waveguide down. For Clements, all the internal phases column by column, then all the external ones.
 - Is ``u_exp`` transposed? Rows are outputs and columns are inputs.
 - Do the currents reach about 2π? If a heater needs much more or much less than 10 mA for it, set ``TrainingConfig(current_2pi=...)``.
@@ -186,5 +189,5 @@ Limits
 - Only an even number of modes.
 - Chips with a strong non-linear response (gold), or with heat that spreads far, often need several runs with different seeds.
 - Heat stays in its layer of heaters. This is true for chips written with a femtosecond laser. Denser platforms would need a full matrix.
-- Heaters that are not used by the model must have no current: their heat is not described.
+- Heaters that are not used by the model must have no current: their heat is not described. The exception is a Bell chip with ``redundant=True``, where every heater can be on.
 - Clements above 24 modes and Bell above 32 modes have not been calibrated yet, and the times above are all on a CPU.

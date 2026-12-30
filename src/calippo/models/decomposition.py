@@ -292,7 +292,7 @@ class ClementsDecompositionMixin:
         left_ops: list[MZIOp] = []  # ops applied as W <- T @ W
 
         start_idx = 0
-        end_idx = self.n_phases // 2 - 1
+        end_idx = self.n_mzis - 1
         step_stride = self.n_modes // 2 - 1
 
         if verbose:
@@ -420,7 +420,7 @@ class ClementsDecompositionMixin:
         # Remapping redundant external phases (excluding the first n_modes / 2, not involved in any MZI ring)
         idx_start = self.n_modes // 2
         idx_end = self.n_modes - 1
-        offset = self.n_phases // 2
+        offset = self.n_mzis
         delta = int(self.n_modes // 2 - 1)
         counter = 1
 

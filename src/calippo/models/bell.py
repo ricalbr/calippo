@@ -45,10 +45,14 @@ class Bell(Mesh):
     dtype : str or torch.dtype, optional
         Real floating-point precision (``torch.float32`` or ``torch.float64``).
         Default is ``torch.float64``.
+    redundant : bool, optional
+        False (default): ``N(N-1)`` heaters, none on the last waveguide, and those that the mesh does not need are off.
+        True: a heater on every waveguide of every column, ``N^2``, all with a current. Currents are in the order of the
+        columns, and in each column from the top waveguide down.
     """
 
     @staticmethod
-    def _xtalk_sign(n_modes: int, dtype: torch.dtype = torch.int8) -> torch.Tensor:
+    def _xtalk_sign(n_modes: int, dtype: torch.dtype = torch.int8, redundant: bool = False) -> torch.Tensor:
         """Sign matrix of the thermal cross-talk of a Bell mesh with ``n_modes`` modes.
 
         Phase shifters are arranged in ``n_modes`` columns (layers), each with
@@ -74,10 +78,13 @@ class Bell(Mesh):
         dtype : torch.dtype, optional
             Output dtype. Default is torch.int8; use torch.float64/torch.float32
             to multiply directly with the model parameters.
+        redundant : bool, optional
+            If True there is also a heater on the last waveguide, and the heaters that are not victims of any other
+            (that one, and half of the first and last column) are aggressors, with the same signs as the others.
 
         Returns
         -------
-        torch.Tensor, shape (n_modes * (n_modes - 1), n_modes * (n_modes - 1))
+        torch.Tensor, shape (n_phases, n_phases)
             The sign matrix, with the phase ordering of ``bell_shifters``.
 
         Raises
@@ -89,18 +96,21 @@ class Bell(Mesh):
             raise ValueError(f"n_modes must be an even integer >= 2, got {n_modes!r}.")
 
         N = n_modes
-        layer = torch.arange(N).repeat_interleave(N - 1)
-        mode = torch.arange(N - 1).repeat(N)
+        width = N if redundant else N - 1  # heaters in a column
+        layer = torch.arange(N).repeat_interleave(width)
+        mode = torch.arange(width).repeat(N)
 
-        used = torch.ones((N, N - 1), dtype=torch.bool)
+        used = torch.ones((N, width), dtype=torch.bool)
         used[0, 1::2] = False
         used[-1, ::2] = False
+        used[:, N - 1 :] = False
         used = used.reshape(-1)
+        heats = used | redundant
 
         victim_layer, aggressor_layer = layer[:, None], layer[None, :]
         victim_mode, aggressor_mode = mode[:, None], mode[None, :]
 
-        interacts = (victim_layer == aggressor_layer) & used[:, None] & used[None, :]
+        interacts = (victim_layer == aggressor_layer) & used[:, None] & heats[None, :]
         is_edge_col = (victim_layer == 0) | (victim_layer == N - 1)
         closer_to_victim = torch.where(
             is_edge_col,
@@ -112,16 +122,17 @@ class Bell(Mesh):
         return (interacts * sign).to(dtype)
 
     @staticmethod
-    def light_paths(n_modes: int) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+    def light_paths(n_modes: int, redundant: bool = False) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
         """One layer per column. The lower arm is the bottom waveguide, or the next one in the first and last column."""
         N = n_modes
-        layer = torch.arange(N).repeat_interleave(N - 1)
-        mode = torch.arange(N - 1).repeat(N)
+        width = N if redundant else N - 1  # heaters in a column
+        layer = torch.arange(N).repeat_interleave(width)
+        mode = torch.arange(width).repeat(N)
         is_edge_col = (layer == 0) | (layer == N - 1)
-        used = ~is_edge_col | (mode % 2 == layer % 2)
+        used = (~is_edge_col | (mode % 2 == layer % 2)) & (mode < N - 1)
 
-        paths = torch.zeros(2, N * (N - 1), N, dtype=torch.long)
-        shifter = torch.arange(N * (N - 1))
+        paths = torch.zeros(2, N * width, N, dtype=torch.long)
+        shifter = torch.arange(N * width)
         paths[0, shifter, layer] = mode
         paths[1, shifter, layer] = torch.where(used, torch.where(is_edge_col, mode + 1, N - 1), mode)
         return layer, mode, paths
@@ -204,13 +215,19 @@ class Bell(Mesh):
 
     def _build_lookup_tables(self) -> None:
         super()._build_lookup_tables()
-        remap = self.make_remap(self.n_modes).to(self.dtype)  # Bell phases = Clements phases @ remap.T
+        N = self.n_modes
+        remap = self.make_remap(N).to(self.dtype)  # Bell phases = Clements phases @ remap.T
+        if self.redundant:  # no phase for the heater on the last waveguide: a row of zeros after each column
+            remap = torch.nn.functional.pad(remap.view(N, N - 1, -1), (0, 0, 0, 1)).flatten(0, 1)
         self.register_buffer("_remap_matrix", remap, persistent=False)
 
     def _layer_phases(self, phases: torch.Tensor) -> torch.Tensor:
-        """``N`` screens. The last mode of each has no phase shifter."""
+        """``N`` screens. The last mode of each has no phase shifter, unless the chip is redundant."""
         B, N = phases.shape[0], self.n_modes
-        return torch.cat([phases.view(B, N, N - 1), phases.new_zeros(B, N, 1)], dim=2).permute(1, 2, 0)
+        screens = phases.view(B, N, -1)
+        if not self.redundant:
+            screens = torch.cat([screens, phases.new_zeros(B, N, 1)], dim=2)
+        return screens.permute(1, 2, 0)
 
     def _mixing_layers(self) -> torch.Tensor:
         """Between two screens there are two columns of couplers ``C``: ``C[0], C[1] @ C[0], ..., C[N - 1]``."""

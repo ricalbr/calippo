@@ -81,9 +81,9 @@ The defaults of `TrainingConfig` work for every number of modes. To continue an 
 
 | key | shape | content |
 |---|---|---|
-| `currents` | `(S, N(N-1))` | mA, one column per heater position, also the unused ones |
+| `currents` | `(S, N(N-1))` | mA, one column per heater position, also the unused ones. `(S, N²)` for a redundant Bell chip, see below |
 | `u_exp` | `(S, N, N)` | measured **powers** (not amplitudes): row = output, column = input |
-| `u_the` | `(S, N, N)` | complex target, only used for a number in the log: zeros will do |
+| `u_the` | `(S, N, N)` | optional: complex target, only used for a number in the log |
 
 `scripts/calibrate_synthetic.py` runs several sizes one after the other and writes a report for each.
 
@@ -98,6 +98,8 @@ The defaults of `TrainingConfig` work for every number of modes. To continue an 
 
 Both have `N(N-1)` heater positions, of which `(N-1)²` change the output powers, and share the calibration file format.
 
+**Bell chips with a heater on every waveguide.** `Bell(n_modes, redundant=True)` has `N²` heaters, all with a current. The mesh does not need the added ones, but their heat changes the phases of the others. Everything else is the same: training, calibration files, and `currents_from_phases`, which leaves the added heaters at 0. With the default, `redundant=False`, the chip has `N(N-1)` heaters and the unused ones must be off.
+
 ## Scripts
 
 In a clone of the repository, `scripts/calibrate.py` tests the calibration from the terminal and prints a table of the results:
@@ -106,6 +108,7 @@ In a clone of the repository, `scripts/calibrate.py` tests the calibration from 
 python scripts/calibrate.py bell 6                       # a random chip
 python scripts/calibrate.py clements 12 --seeds 1 2 3    # several trainings on the same chip
 python scripts/calibrate.py clements 6 --data data/clements_6modes_chromium_vienna/20261117_PIC6810.pkl
+python scripts/calibrate.py bell 12 --redundant --data data/bell_12modes_chromium/20250610_CNR12A.pkl
 ```
 
 ## Development

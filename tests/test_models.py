@@ -5,6 +5,7 @@ import torch
 
 from calippo.models import Bell, Clements
 from calippo.models.base import Propagation
+from calippo.simulation import generate_random_calibration
 from calippo.tools import get_haar_unitary, make_real_border, fidelity, amplitude_fidelity
 
 
@@ -463,3 +464,75 @@ class TestCrosstalkMatrix:
         ratio = arch.compute_crosstalk_matrix(8, scatter=scatter).abs().sum(0) / default.abs().sum(0)
         assert ratio[40].item() == pytest.approx(1.5)
         assert ratio[[39, 41]].tolist() == pytest.approx([1, 1])
+
+
+def _redundant(n_modes: int, **settings) -> Bell:
+    """Bell chip with a heater on every waveguide, and random parameters."""
+    chip = {"non_linear": True, "unbalanced_beam_splitters": True, "redundant": True}
+    model = Bell(n_modes, dtype=torch.float64, device="cpu", verbose=False, **{**chip, **settings})
+    model.load_state_dict(dict(zip(("static_phases", "xtalk", "nl_factor", "sigma"), generate_random_calibration(model))), False)
+    return model
+
+
+class TestRedundant:
+    """Bell chips with a heater on every waveguide of every column, all with a current."""
+
+    @pytest.mark.parametrize("n_modes", [2, 4, 6, 12, 20])
+    def test_same_light_as_the_heat_on_every_waveguide(self, n_modes):
+        """The heat of all the heaters, put directly on the waveguides, gives the light that the model predicts."""
+        model = Bell(n_modes, dtype=torch.float64, device="cpu", verbose=False, redundant=True)
+        assert model.n_phases == n_modes**2 and model.n_used_phases == (n_modes - 1) ** 2
+        currents = 10 * torch.rand(5, n_modes**2, dtype=torch.float64)
+        distance = (torch.arange(n_modes).unsqueeze(1) - torch.arange(n_modes)).abs()
+        heat = 0.093 * torch.where(distance == 0, 1.0, 0.22 / distance.clamp(min=1).double())
+        on_waveguides = (currents**2).view(5, n_modes, n_modes) @ heat  # (B, column, waveguide)
+        with torch.no_grad():
+            light = Propagation.apply(on_waveguides.permute(1, 2, 0), model._mixing_layers()).permute(1, 0, 2)
+            torch.testing.assert_close(model(currents), light.abs())
+
+    @pytest.mark.parametrize("n_modes", [2, 6, 12])
+    def test_signs(self, n_modes):
+        xtalk, sign = Bell.compute_crosstalk_matrix(n_modes, redundant=True), Bell._xtalk_sign(n_modes, redundant=True)
+        assert (xtalk[sign == 0] == 0).all() and (xtalk * sign >= 0).all()
+
+    def test_same_as_before_when_the_added_heaters_are_off(self):
+        n_modes, plain = 6, Bell(6, dtype=torch.float64, device="cpu", verbose=False)
+        model = Bell(6, dtype=torch.float64, device="cpu", verbose=False, redundant=True)
+        currents = 10 * torch.rand(4, n_modes, n_modes, dtype=torch.float64)
+        currents[..., -1] = 0
+        currents[:, 0, 1::2] = currents[:, -1, ::2] = 0
+        with torch.no_grad():
+            torch.testing.assert_close(model(currents.flatten(1)), plain(currents[..., :-1].flatten(1)))
+
+    def test_gradients_only_where_there_is_something(self):
+        model = _redundant(6)
+        (model(10 * torch.rand(50, 36, dtype=torch.float64)) ** 4).sum().backward()
+        assert torch.equal(model.static_phases.grad != 0, model.static_phases_mask)
+        assert torch.equal(model.xtalk.grad != 0, model.xtalk_mask)
+        assert (model.nl_factor.grad != 0).all()  # every heater has its own
+        n_heaters, n_phases, n_mzis = 36, 25, 15
+        assert model.training_parameters == n_phases + n_heaters + n_mzis + int(model.xtalk_mask.sum())
+
+    def test_from_a_matrix_to_the_currents(self):
+        """The heaters that the mesh does not need stay off."""
+        model = _redundant(12, unbalanced_beam_splitters=False)
+        target = get_haar_unitary(12, batch_size=8, dtype=torch.float64, device="cpu")
+        phases = model.phases_from_U(target)
+        currents = model.currents_from_phases(phases)
+        assert phases.shape == currents.shape == (8, 144)
+        assert (currents[:, ~model.static_phases_mask] == 0).all()
+        assert amplitude_fidelity(target, model(currents)).min() > 1 - 1e-9
+
+    def test_calibration_file(self, tmp_path):
+        model = _redundant(6)
+        model.export_calibration(tmp_path / "chip.pkl")
+        settings = {"non_linear": True, "unbalanced_beam_splitters": True, "verbose": False, "device": "cpu"}
+        other = Bell(6, str(tmp_path / "chip.pkl"), redundant=True, **settings)
+        currents = 10 * torch.rand(4, 36, dtype=torch.float64)
+        torch.testing.assert_close(other(currents), model(currents))
+        with pytest.raises(ValueError, match="mismatch"):
+            Bell(6, str(tmp_path / "chip.pkl"), **settings)
+
+    def test_not_for_clements(self):
+        with pytest.raises(ValueError, match="only for Bell"):
+            Clements(6, redundant=True, verbose=False)

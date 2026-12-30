@@ -47,7 +47,7 @@ class Clements(Mesh):
     """
 
     @staticmethod
-    def _xtalk_sign(n_modes: int, dtype: torch.dtype = torch.int8) -> torch.Tensor:
+    def _xtalk_sign(n_modes: int, dtype: torch.dtype = torch.int8, redundant: bool = False) -> torch.Tensor:
         """Sign matrix of the thermal cross-talk of a Clements mesh with ``n_modes`` modes.
 
         Entry [i, j] is the sign of the phase change induced on shifter i (the victim) by the power dissipated in
@@ -93,10 +93,12 @@ class Clements(Mesh):
         Raises
         ------
         ValueError
-            If ``n_modes`` is less than 2 or is not an even integer.
+            If ``n_modes`` is less than 2 or is not an even integer, or if ``redundant`` is True (only Bell has it).
         """
         if n_modes < 2 or n_modes % 2 != 0:
             raise ValueError(f"n_modes must be an even integer >= 2, got {n_modes!r}.")
+        if redundant:
+            raise ValueError("redundant=True is only for Bell chips.")
 
         # The first two columns of external phase shifters (N - 1 shifters in total) only set the phases of the input
         # modes: they do not affect the measured intensities, so they are not part of the cross-talk model.
@@ -131,13 +133,14 @@ class Clements(Mesh):
         return (interacts * sign).to(dtype)
 
     @staticmethod
-    def light_paths(n_modes: int) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+    def light_paths(n_modes: int, redundant: bool = False) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
         """Two layers per column of MZIs, external phase shifters first.
 
         A phase common to the two arms of an MZI goes through it unchanged, and one MZI needs only the difference between
         its inputs. So the phases that are not under a phase shifter move towards the output until an external one: its
         two arms, followed backwards, go down one waveguide per column, always two waveguides apart. They end at the
         second column of MZIs (what comes before only sets input phases) or when both are on the bottom waveguide.
+        ``redundant`` is only for Bell: ``_xtalk_sign`` refuses it.
         """
         N = n_modes
         col, mode = torch.tensor([(col, m) for col in range(N) for m in range(col % 2, N - 1, 2)]).repeat(2, 1).T

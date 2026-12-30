@@ -365,3 +365,12 @@ class TestDataLoaderDirectInit:
                 n_params=model.training_parameters,
                 device=device,
             )
+
+    def test_measured_file_without_targets(self, tmp_path, dtype: torch.dtype, capsys):
+        """Random currents have no target matrix."""
+        data = {"currents": 10 * torch.rand(100, 36, dtype=dtype), "u_exp": torch.rand(100, 6, 6, dtype=dtype)}
+        with open(tmp_path / "data.pkl", "wb") as f:
+            pickle.dump(data, f)
+        loader = DataLoader.from_file(tmp_path / "data.pkl", batch_size=0, device="cpu")
+        assert loader.train_currents.shape == (80, 36)
+        assert "aseline" not in capsys.readouterr().out

@@ -90,13 +90,13 @@ def generate_random_calibration(
     def spread(*shape: int) -> torch.Tensor:
         return 1 + noise * (2 * torch.rand(*shape, **like) - 1)
 
-    upper, lower = model.light_paths(N)[2].to(model.device)
+    upper, lower = model.light_paths(N, model.redundant)[2].to(model.device)
     layers = torch.arange(upper.shape[1], device=model.device)
     errors = static_phases_std / math.sqrt(2) * torch.randn(len(layers), N, **like)
     static_phases = torch.remainder((errors[layers, upper] - errors[layers, lower]).sum(1), 2 * torch.pi)
 
     scatter = spread(P, 1) * spread(P, N)
-    xtalk = model.compute_crosstalk_matrix(N, xtalk_ampl, decay_factor, falloff, scatter, **like)
+    xtalk = model.compute_crosstalk_matrix(N, xtalk_ampl, decay_factor, falloff, scatter, **like, redundant=model.redundant)
     # The model fixes these signs. Where the heat on the two arms is almost the same, the errors could change them
     kept = xtalk.view(-1)[model.xtalk_sign_free]
     xtalk = (xtalk * model.xtalk_sign).clamp_(min=0) * model.xtalk_sign
@@ -104,15 +104,15 @@ def generate_random_calibration(
 
     nl_factor = torch.zeros(P, **like)
     if model.non_linear:
-        nl_factor = nl_ampl * xtalk_ampl / (2 * torch.pi) * spread(P) * model.static_phases_mask
+        nl_factor = nl_ampl * xtalk_ampl / (2 * torch.pi) * spread(P) * model.heater_mask
 
-    sigma = torch.full((P // 2,), torch.pi / 4, **like)
+    sigma = torch.full((model.n_mzis,), torch.pi / 4, **like)
     if model.unbalanced_beam_splitters:
         # Random numbers averaged over a quarter of the chip, then made uniform between 45:55 and 55:45
         column, mode = torch.arange(N, device=model.device).unsqueeze(1), torch.arange(N - 1, device=model.device)
         position = ((column + mode) % 2 == 0).nonzero().to(model.dtype) / N
         weights = torch.exp(-0.5 * (torch.cdist(position, position) / 0.25) ** 2)
-        region = weights @ torch.randn(P // 2, **like) / weights.norm(dim=1)
+        region = weights @ torch.randn(model.n_mzis, **like) / weights.norm(dim=1)
         sigma += math.asin(0.1) / 2 * torch.erf(region / math.sqrt(2))
 
     return static_phases, xtalk, nl_factor, sigma
@@ -151,6 +151,7 @@ def generate_synthetic_dataset(
     arch: str = "bell",
     seed: int | None = None,
     folder: str | pathlib.Path | None = None,
+    redundant: bool = False,
 ) -> tuple[pathlib.Path, pathlib.Path]:
     """Generate synthetic calibration and dataset for a given number of modes.
 
@@ -184,6 +185,8 @@ def generate_synthetic_dataset(
     folder : str or pathlib.Path, optional
         Where to write ``synthetic_calibrations/`` and ``synthetic_datasets/``, replacing the files of the same mesh.
         Default is ``data/`` in the repository.
+    redundant : bool, optional
+        Bell chip with a heater on every waveguide, all with a current (see ``Mesh``). Default is False.
 
     Returns
     -------
@@ -195,7 +198,9 @@ def generate_synthetic_dataset(
     start = time.perf_counter()
 
     mesh = Bell if arch.lower() == "bell" else Clements
-    processor = mesh(n_modes, non_linear=True, unbalanced_beam_splitters=True, dtype=dtype, verbose=False)
+    processor = mesh(
+        n_modes, non_linear=True, unbalanced_beam_splitters=True, dtype=dtype, verbose=False, redundant=redundant
+    )
     if num_samples is None:  # rounded up to a multiple of 1000
         num_samples = math.ceil(int(samples_per_param * processor.training_parameters) / 1000) * 1000
     Log.info(f"N={n_modes}: {processor.training_parameters} trainable parameters, {num_samples} samples")
@@ -205,7 +210,7 @@ def generate_synthetic_dataset(
     self_gain = xtalk_ampl * (1 - decay_factor)
     currents = generate_random_currents(processor, math.sqrt(2 * torch.pi / self_gain), num_samples)
 
-    folder, name = pathlib.Path(folder or DATA_DIR), f"{arch.upper()}{n_modes}"
+    folder, name = pathlib.Path(folder or DATA_DIR), f"{arch.upper()}{n_modes}{'_REDUNDANT' if redundant else ''}"
     cal_path = folder / "synthetic_calibrations" / name / "calibration.pkl"
     data_path = folder / "synthetic_datasets" / name / "dataset.pkl"
     with torch.no_grad():

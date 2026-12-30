@@ -47,7 +47,7 @@ class DataLoader:
         self,
         currents: torch.Tensor,
         targets: torch.Tensor,
-        targets_th: torch.Tensor,
+        targets_th: torch.Tensor | None,
         train_ratio: float = 0.8,
         batch_size: int | None = None,
         n_params: int | None = None,
@@ -64,8 +64,9 @@ class DataLoader:
             Input currents tensor of shape (N_samples, n_phases).
         targets : torch.Tensor
             Target unitary magnitudes of shape (N_samples, n_modes, n_modes).
-        targets_th : torch.Tensor
-            Theoretical target unitary of shape (N_samples, n_modes, n_modes).
+        targets_th : torch.Tensor | None
+            Theoretical target unitary of shape (N_samples, n_modes, n_modes), only for the baseline fidelity in the
+            log. None when there is none, as with random currents.
         train_ratio : float, default=0.8
             Fraction of data to use for training.
         batch_size : int | None, default=None
@@ -96,14 +97,15 @@ class DataLoader:
         currents, targets = currents.to(self.device), targets.to(self.device)
         n_train = int(len(currents) * train_ratio)
 
+        baseline = None
         if preprocess:
             # Measured power -> amplitudes of the closest doubly stochastic matrix
             targets = torch.sqrt(sinkhorn(targets)[0]).abs()
-            u_th, *_ = make_real_border(targets_th.to(self.device))
-            baseline = amplitude_fidelity(u_th.abs(), targets).mean().item()
+            if targets_th is not None:
+                u_th, *_ = make_real_border(targets_th.to(self.device))
+                baseline = amplitude_fidelity(u_th.abs(), targets).mean().item()
         else:
             targets = targets.abs()
-            baseline = None
             Log.info("Skipping Sinkhorn preprocessing (preprocess=False)")
         Log.data_loaded(len(currents), n_train, len(currents) - n_train, baseline)
 
@@ -135,7 +137,7 @@ class DataLoader:
         Parameters
         ----------
         data_filepath : str or pathlib.Path
-            Path to the file containing experimental data (keys: u_the, u_exp, currents).
+            Path to the file containing experimental data (keys: currents, u_exp and, if there is one, u_the).
         train_ratio : float, default=0.8
             Fraction of data to use for training.
         batch_size : int | None, default=None
@@ -163,7 +165,7 @@ class DataLoader:
         return cls(
             currents=data["currents"],
             targets=data["u_exp"],
-            targets_th=data["u_the"],
+            targets_th=data.get("u_the"),
             train_ratio=train_ratio,
             batch_size=batch_size,
             n_params=n_params,
